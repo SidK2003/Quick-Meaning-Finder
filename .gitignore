@@ -1,0 +1,32 @@
+# Python virtual environment & bytecode
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Local caches & temporary files (kept on D: instead of C:)
+.cache/
+*.tmp
+*.part
+
+# Downloaded runtime binaries & GGUF models (too large for Git)
+runtime/
+models/
+*.gguf
+*.bin
+*.exe
+*.dll
+*.zip
+
+# Local user data, SQLite cache, logs & active config
+data/
+config.json
+*.db
+*.sqlite3
+*.log
+
+# IDE / OS junk
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini

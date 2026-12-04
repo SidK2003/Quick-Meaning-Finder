@@ -1,0 +1,24 @@
+{
+  "model_path": "models/Qwen3.5-2B-Q4_K_M.gguf",
+  "server_exe": "runtime/llama/llama-server.exe",
+  "host": "127.0.0.1",
+  "port": 8765,
+  "gpu_layers": 99,
+  "context_size": 2048,
+  "idle_unload_seconds": 180,
+  "hotkey": "Ctrl+Shift+Space",
+  "enable_thinking": false,
+  "temperature": 0.1,
+  "max_tokens": 120,
+  "excluded_processes": [
+    "WindowsTerminal.exe",
+    "cmd.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "mintty.exe",
+    "ConEmu64.exe",
+    "1Password.exe",
+    "Bitwarden.exe",
+    "KeePass.exe"
+  ]
+}

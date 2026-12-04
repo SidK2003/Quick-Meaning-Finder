@@ -1,0 +1,10 @@
+# Keep external dependencies ultra-lightweight.
+# Most of this app (UI via tkinter, Win32 hooks via ctypes, LLM streaming via http.client,
+# caching via sqlite3) runs purely on Python's built-in standard library!
+
+# Phase 2: Windows UI Automation (reads highlighted text without touching clipboard first)
+comtypes==1.4.8
+
+# Phase 3: Lightweight Windows system tray icon
+pystray==0.19.5
+Pillow==11.1.0
