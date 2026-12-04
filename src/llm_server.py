@@ -1,0 +1,230 @@
+"""
+llm_server.py — Manages the local `llama-server.exe` background process.
+
+Key responsibilities:
+1. Launch `llama-server.exe` invisibly (no console popup) with Eco-GPU flags.
+2. Wait until `/health` responds OK before streaming requests.
+3. Automatically shut down `llama-server.exe` after `idle_unload_seconds` of
+   inactivity so your RTX 4070 Super VRAM is freed when you aren't looking up words.
+4. Transparently restart `llama-server.exe` on your next lookup.
+"""
+
+from contextlib import contextmanager
+import http.client
+import subprocess
+import sys
+import threading
+import time
+from typing import Callable, Iterator
+
+from .config import AppConfig
+
+
+class LlamaServerManager:
+    """Thread-safe lifecycle and VRAM idle-unload manager for llama-server.exe."""
+
+    def __init__(self, config: AppConfig) -> None:
+        self.config = config
+        self._lock = threading.Lock()
+        self._process: subprocess.Popen | None = None
+        self._log_file = None
+
+        # Tracks activity so the idle watchdog never unloads mid-response
+        self._active_requests = 0
+        self._last_used_at = time.monotonic()
+
+        # Background thread that checks whether the server has been idle too long
+        self._stop_watchdog = threading.Event()
+        self._watchdog_thread: threading.Thread | None = None
+
+    def start_watchdog(self) -> None:
+        """Start the daemon thread that monitors idle time and frees VRAM."""
+        if self._watchdog_thread and self._watchdog_thread.is_alive():
+            return
+        self._stop_watchdog.clear()
+        self._watchdog_thread = threading.Thread(
+            target=self._watchdog_loop,
+            name="LlamaIdleWatchdog",
+            daemon=True,
+        )
+        self._watchdog_thread.start()
+
+    def is_running(self) -> bool:
+        """Return True if the llama-server process is currently alive."""
+        return self._process is not None and self._process.poll() is None
+
+    def is_healthy(self, timeout: float = 1.0) -> bool:
+        """Ping llama-server's `/health` endpoint over localhost."""
+        if not self.is_running():
+            return False
+        conn = None
+        try:
+            conn = http.client.HTTPConnection(
+                self.config.host,
+                self.config.port,
+                timeout=timeout,
+            )
+            conn.request("GET", "/health")
+            resp = conn.getresponse()
+            resp.read()
+            return resp.status == 200
+        except OSError:
+            return False
+        finally:
+            if conn is not None:
+                conn.close()
+
+    def ensure_running(
+        self,
+        status_callback: Callable[[str], None] | None = None,
+        timeout: float = 45.0,
+    ) -> None:
+        """
+        Make sure `llama-server.exe` is loaded and healthy.
+
+        If it was unloaded to save VRAM (or hasn't started yet), this spawns it
+        and waits until `/health` returns 200 OK.
+        """
+        with self._lock:
+            self._last_used_at = time.monotonic()
+
+            if self.is_healthy(timeout=1.0):
+                return
+
+            if status_callback:
+                status_callback("Waking up local AI...")
+
+            # Clean up any crashed/stale process handle before starting fresh
+            self._terminate_process_locked()
+            self._spawn_process_locked()
+
+            # Poll `/health` until the model finishes loading into VRAM
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                if not self.is_running():
+                    raise RuntimeError(
+                        f"llama-server exited early (code={self._process.returncode if self._process else '?'}). "
+                        f"Check log: {self.config.log_path}"
+                    )
+                if self.is_healthy(timeout=0.8):
+                    self._last_used_at = time.monotonic()
+                    return
+                time.sleep(0.15)
+
+            raise TimeoutError(
+                f"llama-server did not become healthy within {timeout:.0f}s. "
+                f"Check log: {self.config.log_path}"
+            )
+
+    @contextmanager
+    def use(self) -> Iterator[None]:
+        """
+        Mark a lookup as active so the idle watchdog cannot unload the model
+        while tokens are still streaming.
+        """
+        with self._lock:
+            self._active_requests += 1
+            self._last_used_at = time.monotonic()
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._active_requests = max(0, self._active_requests - 1)
+                self._last_used_at = time.monotonic()
+
+    def unload(self, reason: str = "manual") -> None:
+        """Stop llama-server to release 100% of GPU VRAM immediately."""
+        with self._lock:
+            if self.is_running():
+                print(f"[llm-server] Unloading model ({reason}) to free VRAM...")
+                self._terminate_process_locked()
+
+    def shutdown(self) -> None:
+        """Stop both the idle watchdog and llama-server when the app exits."""
+        self._stop_watchdog.set()
+        self.unload(reason="app shutdown")
+
+    def _spawn_process_locked(self) -> None:
+        """Launch llama-server.exe invisibly using configured Eco-GPU flags."""
+        if not self.config.server_exe.exists():
+            raise FileNotFoundError(
+                f"llama-server.exe not found at {self.config.server_exe}. "
+                "Run scripts/download_llm.py first."
+            )
+        if not self.config.model_path.exists():
+            raise FileNotFoundError(
+                f"GGUF model not found at {self.config.model_path}. "
+                "Run scripts/download_llm.py first."
+            )
+
+        self.config.log_path.parent.mkdir(parents=True, exist_ok=True)
+        self._log_file = open(self.config.log_path, "w", encoding="utf-8", errors="replace")
+
+        # Keep flags lean: single slot (-np 1), compact context (-c 2048),
+        # prompt caching on, web UI off, and reasoning/thinking disabled by default.
+        cmd = [
+            str(self.config.server_exe),
+            "--model", str(self.config.model_path),
+            "--host", self.config.host,
+            "--port", str(self.config.port),
+            "--n-gpu-layers", str(self.config.gpu_layers),
+            "--ctx-size", str(self.config.context_size),
+            "--parallel", "1",
+            "--flash-attn", "auto",
+            "--cache-prompt",
+            "--no-webui",
+            "--reasoning", "on" if self.config.enable_thinking else "off",
+            "--reasoning-budget", "-1" if self.config.enable_thinking else "0",
+        ]
+
+        # CREATE_NO_WINDOW prevents a black console window from flashing on Windows
+        creation_flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+
+        print(
+            f"[llm-server] Starting on {self.config.host}:{self.config.port} "
+            f"(ngl={self.config.gpu_layers}, idle_unload={self.config.idle_unload_seconds}s)..."
+        )
+        self._process = subprocess.Popen(
+            cmd,
+            cwd=str(self.config.server_exe.parent),
+            stdout=self._log_file,
+            stderr=subprocess.STDOUT,
+            creationflags=creation_flags,
+        )
+
+    def _terminate_process_locked(self) -> None:
+        """Gracefully terminate llama-server.exe (or force-kill if it hangs)."""
+        if self._process is not None:
+            if self._process.poll() is None:
+                self._process.terminate()
+                try:
+                    self._process.wait(timeout=3.0)
+                except subprocess.TimeoutExpired:
+                    self._process.kill()
+                    self._process.wait(timeout=2.0)
+            self._process = None
+
+        if self._log_file is not None:
+            try:
+                self._log_file.close()
+            except OSError:
+                pass
+            self._log_file = None
+
+    def _watchdog_loop(self) -> None:
+        """Periodically check if llama-server has been idle longer than the timer."""
+        while not self._stop_watchdog.wait(timeout=2.0):
+            unload_after = self.config.idle_unload_seconds
+            if unload_after <= 0:
+                continue
+
+            with self._lock:
+                if not self.is_running() or self._active_requests > 0:
+                    continue
+                idle_elapsed = time.monotonic() - self._last_used_at
+                if idle_elapsed >= unload_after:
+                    print(
+                        f"[llm-server] Idle for {idle_elapsed:.0f}s "
+                        f"(limit={unload_after}s) -> freeing VRAM."
+                    )
+                    self._terminate_process_locked()
