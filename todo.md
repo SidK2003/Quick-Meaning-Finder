@@ -19,10 +19,15 @@
 
 ## Upcoming Phases & Requested Features
 
-- [ ] **Phase 3 — Daily-Driver Polish, Tray Controls & SQLite Cache**
+- [x] **Phase 3 — Daily-Driver Polish, Tray Controls & SQLite Cache**
   - System tray icon (`pystray`) with Pause/Resume auto-button, manual Unload VRAM button, CPU vs Eco-GPU toggle, and clean Exit.
-  - Local SQLite definition cache (`data/cache.db`) for `< 5 ms` repeat lookups.
-  - Optional Windows startup shortcut + editable exclusion list UI/config.
+  - Local SQLite definition cache (`data/cache.db`) for `< 5 ms` repeat lookups (zero VRAM wake-up on cache hits).
+  - Single-instance lock + editable `data/config.json` / exclusion list shortcut.
+
+- [ ] **Later Packaging — One-Click `start.bat` & `end.bat` + Windows Auto-Start** *(User Request)*
+  - Add `start.bat` so cloning the repo and clicking `start.bat` launches the app cleanly in the background (no terminal clutter).
+  - Add `end.bat` so clicking `end.bat` cleanly stops the running app and `llama-server.exe`.
+  - Add Windows Auto-Start support so the program launches automatically when Windows boots.
 
 - [ ] **Later Feature — Follow-Up Chat Inside the Popup Card** *(User Request)*
   - Add an input box / follow-up bar inside the explanation card so you can ask follow-up questions about the highlighted word or phrase (multi-turn conversation context within the current popup session).

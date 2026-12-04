@@ -23,8 +23,13 @@ from .config import AppConfig
 class LlamaServerManager:
     """Thread-safe lifecycle and VRAM idle-unload manager for llama-server.exe."""
 
-    def __init__(self, config: AppConfig) -> None:
+    def __init__(
+        self,
+        config: AppConfig,
+        on_state_change: Callable[[], None] | None = None,
+    ) -> None:
         self.config = config
+        self._on_state_change = on_state_change
         self._lock = threading.Lock()
         self._process: subprocess.Popen | None = None
         self._log_file = None
@@ -108,6 +113,7 @@ class LlamaServerManager:
                     )
                 if self.is_healthy(timeout=0.8):
                     self._last_used_at = time.monotonic()
+                    self._notify_state_change()
                     return
                 time.sleep(0.15)
 
@@ -134,10 +140,14 @@ class LlamaServerManager:
 
     def unload(self, reason: str = "manual") -> None:
         """Stop llama-server to release 100% of GPU VRAM immediately."""
+        unloaded = False
         with self._lock:
             if self.is_running():
                 print(f"[llm-server] Unloading model ({reason}) to free VRAM...")
                 self._terminate_process_locked()
+                unloaded = True
+        if unloaded:
+            self._notify_state_change()
 
     def shutdown(self) -> None:
         """Stop both the idle watchdog and llama-server when the app exits."""
@@ -218,6 +228,7 @@ class LlamaServerManager:
             if unload_after <= 0:
                 continue
 
+            unloaded = False
             with self._lock:
                 if not self.is_running() or self._active_requests > 0:
                     continue
@@ -228,3 +239,13 @@ class LlamaServerManager:
                         f"(limit={unload_after}s) -> freeing VRAM."
                     )
                     self._terminate_process_locked()
+                    unloaded = True
+            if unloaded:
+                self._notify_state_change()
+
+    def _notify_state_change(self) -> None:
+        if self._on_state_change is not None:
+            try:
+                self._on_state_change()
+            except Exception:
+                pass

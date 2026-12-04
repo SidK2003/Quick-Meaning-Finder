@@ -1,5 +1,7 @@
 # Quick Meaning Finder
 
+> **Platform Support:** Windows only (as of now).
+
 A lightweight, system-wide Windows quick-definition tool powered by a local LLM (`llama-server`).
 Highlight any word or phrase anywhere on Windows (browsers, PDFs, Word, editors, etc.), click the quick-search button (or press a hotkey), and get an instant, plain-English explanation in a small floating card.
 

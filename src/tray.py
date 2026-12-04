@@ -1,0 +1,165 @@
+"""
+tray.py — Lightweight Windows system tray icon & menu using `pystray` + `Pillow`.
+
+Runs detached on its own daemon thread so `tkinter`'s mainloop stays safely on
+the main thread. Gives one-click control over:
+- Pausing/resuming the floating quick-search button
+- Manually unloading the model from RTX 4070 Super VRAM anytime
+- Toggling Eco-GPU vs CPU-only (0 MB VRAM) mode
+- Opening `data/config.json` (user settings & app exclusions)
+- Clearing the SQLite definition cache
+- Exiting cleanly
+"""
+
+from typing import Callable
+from PIL import Image, ImageDraw
+import pystray
+
+
+def _create_tray_image(paused: bool = False) -> Image.Image:
+    """
+    Draw a crisp 64x64 rounded badge icon in memory using Pillow.
+    Blue = active, muted slate = paused. No external `.ico` file required.
+    """
+    size = 64
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+
+    bg_color = (82, 82, 91, 255) if paused else (37, 99, 235, 255)
+    draw.rounded_rectangle((4, 4, size - 4, size - 4), radius=14, fill=bg_color)
+
+    # Simple crisp magnifying-glass / "Q" emblem in white
+    ring_box = (16, 14, 44, 42)
+    draw.ellipse(ring_box, outline=(255, 255, 255, 255), width=5)
+    draw.line((39, 37, 50, 48), fill=(255, 255, 255, 255), width=6)
+    return img
+
+
+class TrayController:
+    """Manages the Windows notification-area (system tray) icon."""
+
+    def __init__(
+        self,
+        is_auto_float_enabled: Callable[[], bool],
+        on_toggle_auto_float: Callable[[], None],
+        is_gpu_mode: Callable[[], bool],
+        on_toggle_gpu_mode: Callable[[], None],
+        is_model_loaded: Callable[[], bool],
+        on_unload_vram: Callable[[], None],
+        get_cache_count: Callable[[], int],
+        on_clear_cache: Callable[[], None],
+        on_open_settings: Callable[[], None],
+        on_exit: Callable[[], None],
+    ) -> None:
+        self._is_auto_float_enabled = is_auto_float_enabled
+        self._on_toggle_auto_float = on_toggle_auto_float
+        self._is_gpu_mode = is_gpu_mode
+        self._on_toggle_gpu_mode = on_toggle_gpu_mode
+        self._is_model_loaded = is_model_loaded
+        self._on_unload_vram = on_unload_vram
+        self._get_cache_count = get_cache_count
+        self._on_clear_cache = on_clear_cache
+        self._on_open_settings = on_open_settings
+        self._on_exit = on_exit
+
+        self._icon: pystray.Icon | None = None
+
+    def start(self) -> None:
+        """Create and show the tray icon using pystray's detached Win32 thread."""
+        if self._icon is not None:
+            return
+
+        menu = pystray.Menu(
+            pystray.MenuItem(
+                lambda _item: (
+                    "Quick Meaning Finder — Active"
+                    if self._is_auto_float_enabled()
+                    else "Quick Meaning Finder — Auto-Button Paused"
+                ),
+                None,
+                enabled=False,
+            ),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem(
+                "Auto Floating Button",
+                self._handle_toggle_auto_float,
+                checked=lambda _item: self._is_auto_float_enabled(),
+            ),
+            pystray.MenuItem(
+                "Use Eco-GPU (RTX VRAM)",
+                self._handle_toggle_gpu,
+                checked=lambda _item: self._is_gpu_mode(),
+            ),
+            pystray.MenuItem(
+                lambda _item: (
+                    "Unload Model from VRAM Now"
+                    if self._is_model_loaded()
+                    else "Model Unloaded (0 MB VRAM)"
+                ),
+                self._handle_unload_vram,
+                enabled=lambda _item: self._is_model_loaded(),
+            ),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem(
+                lambda _item: f"Clear Cache ({self._get_cache_count()} saved)",
+                self._handle_clear_cache,
+                enabled=lambda _item: self._get_cache_count() > 0,
+            ),
+            pystray.MenuItem(
+                "Open User Settings (config.json)",
+                self._handle_open_settings,
+            ),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Exit", self._handle_exit),
+        )
+
+        paused = not self._is_auto_float_enabled()
+        self._icon = pystray.Icon(
+            name="QuickMeaningFinder",
+            icon=_create_tray_image(paused=paused),
+            title="Quick Meaning Finder",
+            menu=menu,
+        )
+        self._icon.run_detached()
+
+    def refresh(self) -> None:
+        """Update tray icon badge and dynamic menu labels/checkmarks."""
+        if self._icon is None:
+            return
+        try:
+            paused = not self._is_auto_float_enabled()
+            self._icon.icon = _create_tray_image(paused=paused)
+            self._icon.update_menu()
+        except Exception:
+            pass
+
+    def stop(self) -> None:
+        """Remove the tray icon cleanly on shutdown."""
+        if self._icon is not None:
+            try:
+                self._icon.stop()
+            except Exception:
+                pass
+            self._icon = None
+
+    def _handle_toggle_auto_float(self, _icon, _item) -> None:
+        self._on_toggle_auto_float()
+        self.refresh()
+
+    def _handle_toggle_gpu(self, _icon, _item) -> None:
+        self._on_toggle_gpu_mode()
+        self.refresh()
+
+    def _handle_unload_vram(self, _icon, _item) -> None:
+        self._on_unload_vram()
+        self.refresh()
+
+    def _handle_clear_cache(self, _icon, _item) -> None:
+        self._on_clear_cache()
+        self.refresh()
+
+    def _handle_open_settings(self, _icon, _item) -> None:
+        self._on_open_settings()
+
+    def _handle_exit(self, _icon, _item) -> None:
+        self._on_exit()

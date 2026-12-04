@@ -2,7 +2,7 @@
 config.py — Central configuration and path management.
 
 All paths resolve relative to the project folder on D: so that temporary files,
-logs, models, and runtime binaries stay inside this workspace (never C:).
+logs, models, SQLite cache, and runtime binaries stay inside this workspace.
 """
 
 from dataclasses import dataclass, field
@@ -12,12 +12,12 @@ from pathlib import Path
 import tempfile
 
 
-# Root directory of the project (two levels up from src/config.py)
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 RUNTIME_DIR = PROJECT_ROOT / "runtime" / "llama"
 MODELS_DIR = PROJECT_ROOT / "models"
 DATA_DIR = PROJECT_ROOT / "data"
 CACHE_TMP_DIR = PROJECT_ROOT / ".cache" / "tmp"
+USER_CONFIG_FILE = DATA_DIR / "config.json"
 
 
 def configure_local_environment() -> None:
@@ -38,39 +38,30 @@ def configure_local_environment() -> None:
 class AppConfig:
     """Holds all runtime settings for Quick Meaning Finder."""
 
-    # File paths (resolved inside PROJECT_ROOT)
     server_exe: Path = RUNTIME_DIR / "llama-server.exe"
     model_path: Path = MODELS_DIR / "Qwen3.5-2B-Q4_K_M.gguf"
     log_path: Path = DATA_DIR / "llama-server.log"
+    cache_path: Path = DATA_DIR / "cache.db"
+    pid_path: Path = DATA_DIR / "app.pid"
 
-    # Local llama-server network settings (localhost-only for privacy & speed)
     host: str = "127.0.0.1"
     port: int = 8765
 
-    # GPU / VRAM settings
-    # 99 = offload all model layers to your RTX 4070 Super
-    # 0  = CPU-only (0 MB VRAM)
+    # 99 = Eco-GPU (RTX 4070 Super), 0 = CPU-only (0 MB VRAM)
     gpu_layers: int = 99
     context_size: int = 2048
-
-    # Automatically stop llama-server after this many idle seconds to free VRAM.
-    # Set to 0 to keep the model loaded permanently.
     idle_unload_seconds: int = 180
 
-    # Global shortcut for manual trigger
     hotkey: str = "Ctrl+Shift+Space"
-
-    # Phase 2: Floating quick-search button settings
     auto_float_button: bool = True
     float_button_timeout_ms: int = 3500
     require_ibeam_cursor: bool = True
+    cache_enabled: bool = True
 
-    # Generation settings
     enable_thinking: bool = False
     temperature: float = 0.1
     max_tokens: int = 120
 
-    # Apps where simulated Ctrl+C is unsafe or unwanted (case-insensitive)
     excluded_processes: tuple[str, ...] = field(
         default_factory=lambda: (
             "windowsterminal.exe",
@@ -91,31 +82,37 @@ class AppConfig:
 
 
 def _resolve_project_path(raw_path: str) -> Path:
-    """Convert a relative config path into an absolute path inside PROJECT_ROOT."""
     path = Path(raw_path)
     return path if path.is_absolute() else (PROJECT_ROOT / path)
 
 
-def load_config(overrides: dict | None = None) -> AppConfig:
+def _to_portable_path(path: Path) -> str:
+    """Store paths relative to PROJECT_ROOT when inside it (for easy sharing/portability)."""
+    try:
+        return path.resolve().relative_to(PROJECT_ROOT.resolve()).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def load_config(defaults: dict | None = None) -> AppConfig:
     """
-    Build an AppConfig from defaults, optional `data/config.json`, and explicit
-    overrides (such as the USER SETTINGS block at the top of `src/main.py`).
+    Build an AppConfig using this order of priority (later wins):
+    1. Built-in AppConfig defaults
+    2. `defaults` passed from the top of `src/main.py`
+    3. Optional `data/config.json` (if the user created/edited it via Tray Settings)
     """
     configure_local_environment()
     cfg = AppConfig()
-
-    # Optional user overrides file in data/config.json (gitignored)
-    user_config_file = DATA_DIR / "config.json"
     merged_data: dict = {}
 
-    if user_config_file.exists():
-        with open(user_config_file, "r", encoding="utf-8") as f:
-            merged_data.update(json.load(f))
-
-    if overrides:
-        for key, value in overrides.items():
+    if defaults:
+        for key, value in defaults.items():
             if value is not None:
                 merged_data[key] = value
+
+    if USER_CONFIG_FILE.exists():
+        with open(USER_CONFIG_FILE, "r", encoding="utf-8") as f:
+            merged_data.update(json.load(f))
 
     if "server_exe" in merged_data:
         cfg.server_exe = _resolve_project_path(str(merged_data["server_exe"]))
@@ -139,6 +136,8 @@ def load_config(overrides: dict | None = None) -> AppConfig:
         cfg.float_button_timeout_ms = max(500, int(merged_data["float_button_timeout_ms"]))
     if "require_ibeam_cursor" in merged_data:
         cfg.require_ibeam_cursor = bool(merged_data["require_ibeam_cursor"])
+    if "cache_enabled" in merged_data:
+        cfg.cache_enabled = bool(merged_data["cache_enabled"])
     if "enable_thinking" in merged_data:
         cfg.enable_thinking = bool(merged_data["enable_thinking"])
     if "temperature" in merged_data:
@@ -151,3 +150,29 @@ def load_config(overrides: dict | None = None) -> AppConfig:
         )
 
     return cfg
+
+
+def save_user_config(cfg: AppConfig) -> Path:
+    """Persist current settings to `data/config.json` (gitignored)."""
+    USER_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "model_path": _to_portable_path(cfg.model_path),
+        "server_exe": _to_portable_path(cfg.server_exe),
+        "host": cfg.host,
+        "port": cfg.port,
+        "gpu_layers": cfg.gpu_layers,
+        "context_size": cfg.context_size,
+        "idle_unload_seconds": cfg.idle_unload_seconds,
+        "hotkey": cfg.hotkey,
+        "auto_float_button": cfg.auto_float_button,
+        "float_button_timeout_ms": cfg.float_button_timeout_ms,
+        "require_ibeam_cursor": cfg.require_ibeam_cursor,
+        "cache_enabled": cfg.cache_enabled,
+        "enable_thinking": cfg.enable_thinking,
+        "temperature": cfg.temperature,
+        "max_tokens": cfg.max_tokens,
+        "excluded_processes": list(cfg.excluded_processes),
+    }
+    with open(USER_CONFIG_FILE, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+    return USER_CONFIG_FILE

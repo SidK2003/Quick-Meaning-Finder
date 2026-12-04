@@ -1,25 +1,29 @@
 """
-main.py — Entry point for Quick Meaning Finder (Phase 2).
+main.py — Entry point for Quick Meaning Finder (Phase 3).
 
 Run this file via:
     .\\.venv\\Scripts\\python.exe -m src.main
 
-Phase 2 adds system-wide text selection detection:
-- Highlight any word or phrase with your cursor in Brave, PDFs, Word, VS Code,
-  Notepad, etc., and a tiny non-intrusive "Explain" button appears nearby.
-- Click it (or press the global hotkey `Ctrl+Shift+Space`) to open the small
-  explanation card and stream the meaning from your local GPU model.
-- Terminals, password managers, and fullscreen games are skipped automatically.
+Phase 3 adds daily-driver polish:
+- Local SQLite definition cache (`data/cache.db`) for < 5 ms repeat lookups
+  (without waking llama-server or using VRAM on cache hits!)
+- Windows system tray icon with Pause/Resume, Manual Unload VRAM, CPU vs Eco-GPU
+  toggle, Cache Clear, Settings opener, and clean Exit
+- Single-instance lock (`Local\\QuickMeaningFinder_SingleInstance`)
+- Retry button inside the popup to bypass cache and generate fresh wording
 """
 
 # ==============================================================================
 # USER SETTINGS — Customize these directly here!
+# (Note: If you open Settings from the system tray to create `data/config.json`,
+# values in `data/config.json` take priority and persist across restarts.)
 # ==============================================================================
 IDLE_UNLOAD_SECONDS = 180      # Unload model from GPU VRAM after 3 minutes of idle time (0 = stay loaded)
 HOTKEY = "Ctrl+Shift+Space"    # Manual shortcut to explain highlighted text anytime
 AUTO_FLOAT_BUTTON = True       # Show the floating "Explain" button automatically after highlighting text
 FLOAT_BUTTON_TIMEOUT_MS = 3500 # Auto-hide the floating button after 3.5 seconds if ignored
 REQUIRE_IBEAM_CURSOR = True    # Only trigger auto-button when cursor looks like text selection (IDC_IBEAM)
+CACHE_ENABLED = True           # Cache valid answers in data/cache.db for < 5 ms repeat lookups
 GPU_LAYERS = 99                # 99 = Eco-GPU on your RTX 4070 Super, 0 = CPU-only (0 MB VRAM)
 CONTEXT_SIZE = 2048            # Small context keeps active VRAM lean (~1.8-2.2 GB)
 MODEL_PATH = "models/Qwen3.5-2B-Q4_K_M.gguf"
@@ -27,39 +31,50 @@ MODEL_PATH = "models/Qwen3.5-2B-Q4_K_M.gguf"
 
 import argparse
 import atexit
+import os
 import signal
 import threading
 
+from .cache_db import DefinitionCache
 from .capture import capture_selected_text, get_cursor_pos, is_meaningful_selection
-from .config import load_config
+from .config import USER_CONFIG_FILE, load_config, save_user_config
 from .hotkey import GlobalHotkeyListener
 from .llm_client import LlamaClient
 from .llm_server import LlamaServerManager
 from .mouse_hook import MouseSelectionMonitor
 from .popup_ui import MeaningPopupManager
+from .single_instance import SingleInstanceLock
+from .tray import TrayController
 
 
 class QuickMeaningApp:
-    """Connects system-wide mouse/hotkey capture, local LLM server, and popup UI."""
+    """Connects capture hooks, SQLite cache, local LLM server, popup UI, and tray."""
 
-    def __init__(self) -> None:
-        # Merge top-level USER SETTINGS above with optional data/config.json
+    def __init__(self, enable_tray: bool = True) -> None:
         self.config = load_config(
-            overrides={
+            defaults={
                 "idle_unload_seconds": IDLE_UNLOAD_SECONDS,
                 "hotkey": HOTKEY,
                 "auto_float_button": AUTO_FLOAT_BUTTON,
                 "float_button_timeout_ms": FLOAT_BUTTON_TIMEOUT_MS,
                 "require_ibeam_cursor": REQUIRE_IBEAM_CURSOR,
+                "cache_enabled": CACHE_ENABLED,
                 "gpu_layers": GPU_LAYERS,
                 "context_size": CONTEXT_SIZE,
                 "model_path": MODEL_PATH,
             }
         )
-        self.server = LlamaServerManager(self.config)
+        self._enable_tray = enable_tray
+        self._auto_float_enabled = self.config.auto_float_button
+
+        self.cache = DefinitionCache(self.config.cache_path) if self.config.cache_enabled else None
+        self.tray: TrayController | None = None
+        self.server = LlamaServerManager(
+            self.config,
+            on_state_change=self._refresh_tray,
+        )
         self.client = LlamaClient(self.config)
 
-        # Tracks the active streaming request so closing/re-triggering cancels cleanly
         self._stream_lock = threading.Lock()
         self._request_counter = 0
         self._cancel_event: threading.Event | None = None
@@ -70,42 +85,61 @@ class QuickMeaningApp:
             on_eli10_request=self._handle_eli10_request,
             on_close_request=self._cancel_active_stream,
             on_float_click=self._on_float_button_clicked,
+            on_retry_request=self._handle_retry_request,
             float_timeout_ms=self.config.float_button_timeout_ms,
         )
         self.hotkey_listener = GlobalHotkeyListener(
             hotkey_str=self.config.hotkey,
             callback=self._on_hotkey_triggered,
         )
+        self._mouse_lock = threading.Lock()
         self.mouse_monitor: MouseSelectionMonitor | None = None
-        if self.config.auto_float_button:
-            self.mouse_monitor = MouseSelectionMonitor(
-                on_selection_candidate=self._on_selection_candidate,
-                on_dismiss=self.popup.post_hide_float_button,
-                require_ibeam=self.config.require_ibeam_cursor,
+
+        if self._enable_tray:
+            self.tray = TrayController(
+                is_auto_float_enabled=lambda: self._auto_float_enabled,
+                on_toggle_auto_float=self._toggle_auto_float,
+                is_gpu_mode=lambda: self.config.gpu_layers > 0,
+                on_toggle_gpu_mode=self._toggle_gpu_mode,
+                is_model_loaded=self.server.is_running,
+                on_unload_vram=lambda: self.server.unload("tray manual unload"),
+                get_cache_count=lambda: self.cache.count() if self.cache else 0,
+                on_clear_cache=self._clear_cache,
+                on_open_settings=self._open_user_settings,
+                on_exit=self.shutdown,
             )
 
     def start(self, test_term: str | None = None) -> None:
-        """Start the idle watchdog, hotkey/mouse hooks, and enter the UI loop."""
+        """Start watchdog, hotkey/mouse hooks, tray icon, and enter UI loop."""
         self.server.start_watchdog()
-        self.hotkey_listener.start()
-        if self.mouse_monitor is not None:
-            self.mouse_monitor.start()
+        hotkey_active = True
+        try:
+            self.hotkey_listener.start()
+        except RuntimeError as err:
+            hotkey_active = False
+            print(f"[warning] {err} Auto floating button will still run normally.")
+        if self._auto_float_enabled:
+            self._start_mouse_monitor()
+        if self.tray is not None:
+            self.tray.start()
 
         print("=" * 64)
-        print("Quick Meaning Finder — Phase 2 Running")
-        print(f"  Auto Float Button : {'ON' if self.mouse_monitor else 'OFF'} "
+        print("Quick Meaning Finder — Phase 3 Running")
+        print(f"  Auto Float Button : {'ON' if self._auto_float_enabled else 'PAUSED'} "
               f"(IBEAM filter={'ON' if self.config.require_ibeam_cursor else 'OFF'})")
-        print(f"  Manual Hotkey     : {self.config.hotkey}")
+        print(f"  Manual Hotkey     : {self.config.hotkey if hotkey_active else 'DISABLED (conflict)'}")
+        print(f"  SQLite Cache      : {'ON' if self.cache else 'OFF'} "
+              f"({self.cache.count() if self.cache else 0} saved)")
         print(f"  Model             : {self.config.model_path.name}")
-        print(f"  GPU Layers        : {self.config.gpu_layers} (Eco-GPU)")
+        print(f"  Compute Mode      : {'Eco-GPU' if self.config.gpu_layers > 0 else 'CPU-only (0 VRAM)'} "
+              f"(ngl={self.config.gpu_layers})")
         print(f"  Idle VRAM Unload  : {self.config.idle_unload_seconds}s")
-        print("  Tip               : Highlight any text with your mouse -> click Explain!")
-        print("  Exit              : Press Ctrl+C in this terminal.")
+        print("  System Tray       : Right-click tray icon for controls & exit.")
         print("=" * 64)
 
         if test_term:
             x, y = get_cursor_pos()
-            self._start_lookup(test_term, x, y, eli10=False)
+            self._start_lookup(test_term, x, y, eli10=False, bypass_cache=False)
 
         try:
             self.popup.run_mainloop()
@@ -113,19 +147,80 @@ class QuickMeaningApp:
             self.shutdown()
 
     def shutdown(self) -> None:
-        """Cleanly stop hooks, streams, hotkey listener, and llama-server (freeing VRAM)."""
+        """Cleanly stop tray, hooks, streams, SQLite cache, and llama-server."""
         with self._shutdown_lock:
             if self._is_shutting_down:
                 return
             self._is_shutting_down = True
 
         self._cancel_active_stream()
-        if self.mouse_monitor is not None:
-            self.mouse_monitor.stop()
+        self._stop_mouse_monitor()
         self.hotkey_listener.stop()
+        if self.tray is not None:
+            self.tray.stop()
         self.server.shutdown()
+        if self.cache is not None:
+            self.cache.close()
         self.popup.stop()
 
+    # -----------------------------------------------------------------------
+    # Mouse hook start/stop & Tray actions
+    # -----------------------------------------------------------------------
+    def _start_mouse_monitor(self) -> None:
+        with self._mouse_lock:
+            if self.mouse_monitor is None:
+                self.mouse_monitor = MouseSelectionMonitor(
+                    on_selection_candidate=self._on_selection_candidate,
+                    on_dismiss=self.popup.post_hide_float_button,
+                    require_ibeam=self.config.require_ibeam_cursor,
+                )
+                self.mouse_monitor.start()
+
+    def _stop_mouse_monitor(self) -> None:
+        with self._mouse_lock:
+            if self.mouse_monitor is not None:
+                self.mouse_monitor.stop()
+                self.mouse_monitor = None
+
+    def _refresh_tray(self) -> None:
+        if self.tray is not None:
+            self.tray.refresh()
+
+    def _toggle_auto_float(self) -> None:
+        self._auto_float_enabled = not self._auto_float_enabled
+        self.config.auto_float_button = self._auto_float_enabled
+        if self._auto_float_enabled:
+            self._start_mouse_monitor()
+            print("[tray] Auto floating button RESUMED.")
+        else:
+            self.popup.post_hide_float_button()
+            self._stop_mouse_monitor()
+            print("[tray] Auto floating button PAUSED (hotkey still active).")
+        if USER_CONFIG_FILE.exists():
+            save_user_config(self.config)
+
+    def _toggle_gpu_mode(self) -> None:
+        use_gpu = self.config.gpu_layers == 0
+        self.config.gpu_layers = 99 if use_gpu else 0
+        mode_label = "Eco-GPU (RTX)" if use_gpu else "CPU-only (0 MB VRAM)"
+        print(f"[tray] Switching compute mode to {mode_label}...")
+        self.server.unload("compute mode switched")
+        if USER_CONFIG_FILE.exists():
+            save_user_config(self.config)
+
+    def _clear_cache(self) -> None:
+        if self.cache is not None:
+            removed = self.cache.clear()
+            print(f"[cache] Cleared {removed} cached definitions.")
+
+    def _open_user_settings(self) -> None:
+        if not USER_CONFIG_FILE.exists():
+            save_user_config(self.config)
+        os.startfile(str(USER_CONFIG_FILE))
+
+    # -----------------------------------------------------------------------
+    # Lookup, streaming, and cache orchestration
+    # -----------------------------------------------------------------------
     def _cancel_active_stream(self) -> None:
         with self._stream_lock:
             if self._cancel_event is not None:
@@ -146,10 +241,6 @@ class QuickMeaningApp:
         _ibeam_seen: bool,
         _is_double_click: bool,
     ) -> None:
-        """
-        Called off-hook after a drag/double-click/Shift+Click selection finishes.
-        Reads the selected text safely and shows the floating 'Explain' pill.
-        """
         selected_text, skip_reason = capture_selected_text(self.config.excluded_processes)
         if skip_reason or not selected_text:
             return
@@ -159,11 +250,9 @@ class QuickMeaningApp:
         self.popup.post_show_float_button(selected_text, x, y)
 
     def _on_float_button_clicked(self, term: str, x: int, y: int) -> None:
-        """Called when the user clicks the floating 'Explain' pill."""
-        self._start_lookup(term, x, y, eli10=False)
+        self._start_lookup(term, x, y, eli10=False, bypass_cache=False)
 
     def _on_hotkey_triggered(self) -> None:
-        """Runs on a background thread when the user presses the global hotkey."""
         self.popup.post_hide_float_button()
         x, y = get_cursor_pos()
         selected_text, skip_reason = capture_selected_text(self.config.excluded_processes)
@@ -188,10 +277,9 @@ class QuickMeaningApp:
             )
             return
 
-        self._start_lookup(selected_text, x, y, eli10=False)
+        self._start_lookup(selected_text, x, y, eli10=False, bypass_cache=False)
 
     def _handle_eli10_request(self, _old_req_id: int, term: str, _prev_answer: str | None) -> None:
-        """Triggered when the user clicks 'Explain like I'm 10' inside the popup."""
         req_id, cancel_event = self._next_request()
         self.popup.post_switch_request(
             req_id,
@@ -201,18 +289,40 @@ class QuickMeaningApp:
 
         threading.Thread(
             target=self._run_stream_worker,
-            args=(req_id, term, cancel_event, True),
+            args=(req_id, term, cancel_event, True, False),
             daemon=True,
         ).start()
 
-    def _start_lookup(self, term: str, x: int, y: int, eli10: bool) -> None:
+    def _handle_retry_request(self, term: str, is_eli10: bool) -> None:
+        """Bypass cache and stream a fresh explanation from the local LLM."""
         req_id, cancel_event = self._next_request()
-        initial_status = "Starting local AI..." if not self.server.is_healthy(0.2) else "Thinking..."
-        self.popup.post_open_card(req_id, term, x, y, initial_status)
+        prefix = "Simple explanation:\n" if is_eli10 else ""
+        self.popup.post_switch_request(
+            req_id,
+            status="Retrying...",
+            prefix_note=prefix,
+        )
 
         threading.Thread(
             target=self._run_stream_worker,
-            args=(req_id, term, cancel_event, eli10),
+            args=(req_id, term, cancel_event, is_eli10, True),
+            daemon=True,
+        ).start()
+
+    def _start_lookup(
+        self,
+        term: str,
+        x: int,
+        y: int,
+        eli10: bool,
+        bypass_cache: bool,
+    ) -> None:
+        req_id, cancel_event = self._next_request()
+        self.popup.post_open_card(req_id, term, x, y, "Looking up...")
+
+        threading.Thread(
+            target=self._run_stream_worker,
+            args=(req_id, term, cancel_event, eli10, bypass_cache),
             daemon=True,
         ).start()
 
@@ -222,19 +332,38 @@ class QuickMeaningApp:
         term: str,
         cancel_event: threading.Event,
         eli10: bool,
+        bypass_cache: bool,
     ) -> None:
-        """Ensure llama-server is running, then stream tokens into the popup queue."""
+        """Check SQLite cache first; on miss, wake/query llama-server and cache result."""
+        mode = "eli10" if eli10 else "normal"
+        model_name = self.config.model_path.name
+        prefix_note = "Simple explanation:\n" if eli10 else ""
+
         try:
+            # 1. Fast SQLite cache path (does NOT wake llama-server or use VRAM!)
+            if self.cache is not None and not bypass_cache:
+                cached = self.cache.get(term, mode, model_name)
+                if cached and not cancel_event.is_set():
+                    self.popup.post_cached_result(
+                        req_id,
+                        answer=cached,
+                        status="Cached · Esc to close",
+                        prefix_note=prefix_note,
+                    )
+                    return
+
+            # 2. Cache miss (or Retry) -> ensure local LLM server is awake
             self.server.ensure_running(
                 status_callback=lambda msg: self.popup.post_status(req_id, msg)
             )
             if cancel_event.is_set():
                 return
 
-            if not eli10:
+            if not eli10 and not bypass_cache:
                 self.popup.post_begin_stream(req_id)
             self.popup.post_status(req_id, "Streaming...")
 
+            collected: list[str] = []
             with self.server.use():
                 for token in self.client.stream_explanation(
                     term,
@@ -243,9 +372,14 @@ class QuickMeaningApp:
                 ):
                     if cancel_event.is_set():
                         return
+                    collected.append(token)
                     self.popup.post_token(req_id, token)
 
             if not cancel_event.is_set():
+                full_answer = "".join(collected).strip()
+                if self.cache is not None and full_answer:
+                    self.cache.put(term, mode, model_name, full_answer)
+                    self._refresh_tray()
                 self.popup.post_done(req_id)
 
         except Exception as err:
@@ -254,21 +388,37 @@ class QuickMeaningApp:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Quick Meaning Finder (Phase 2)")
+    parser = argparse.ArgumentParser(description="Quick Meaning Finder (Phase 3)")
     parser.add_argument(
         "--test-term",
         type=str,
         default=None,
         help="Optional word/phrase to open and explain immediately on startup",
     )
+    parser.add_argument(
+        "--no-tray",
+        action="store_true",
+        help="Run without the Windows system tray icon",
+    )
     args = parser.parse_args()
 
-    app = QuickMeaningApp()
-    atexit.register(app.shutdown)
+    cfg_preview = load_config()
+    instance_lock = SingleInstanceLock(cfg_preview.pid_path)
+    if not instance_lock.acquire():
+        print("Quick Meaning Finder is already running in your system tray.")
+        return 0
+
+    app = QuickMeaningApp(enable_tray=not args.no_tray)
+
+    def _cleanup() -> None:
+        app.shutdown()
+        instance_lock.release()
+
+    atexit.register(_cleanup)
 
     def _sigint_handler(_sig, _frame):
         print("\n[app] Shutting down cleanly...")
-        app.shutdown()
+        _cleanup()
 
     signal.signal(signal.SIGINT, _sigint_handler)
     app.start(test_term=args.test_term)

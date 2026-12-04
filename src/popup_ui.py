@@ -144,6 +144,7 @@ class MeaningPopupManager:
         on_eli10_request: Callable[[int, str, str | None], None],
         on_close_request: Callable[[], None],
         on_float_click: Callable[[str, int, int], None] | None = None,
+        on_retry_request: Callable[[str, bool], None] | None = None,
         float_timeout_ms: int = 3500,
     ) -> None:
         _enable_dpi_awareness()
@@ -151,6 +152,7 @@ class MeaningPopupManager:
         self._on_eli10_request = on_eli10_request
         self._on_close_request = on_close_request
         self._on_float_click = on_float_click
+        self._on_retry_request = on_retry_request
         self._float_timeout_ms = float_timeout_ms
 
         # Hidden root keeps tkinter alive in the background without a taskbar window
@@ -164,6 +166,7 @@ class MeaningPopupManager:
         self._status_label: tk.Label | None = None
         self._eli10_btn: tk.Button | None = None
         self._copy_btn: tk.Button | None = None
+        self._retry_btn: tk.Button | None = None
         self._pin_btn: tk.Button | None = None
 
         # Phase 2: Floating quick-search button state
@@ -176,6 +179,7 @@ class MeaningPopupManager:
         self._current_request_id = 0
         self._current_term = ""
         self._current_answer = ""
+        self._current_is_eli10 = False
         self._is_pinned = False
         self._is_streaming = False
         self._opened_at_ms = 0
@@ -211,6 +215,16 @@ class MeaningPopupManager:
 
     def post_done(self, request_id: int) -> None:
         self._ui_queue.put(("done", request_id))
+
+    def post_cached_result(
+        self,
+        request_id: int,
+        answer: str,
+        status: str = "Cached",
+        prefix_note: str = "",
+    ) -> None:
+        """Render an instant SQLite cache hit without waking llama-server."""
+        self._ui_queue.put(("cached_result", request_id, answer, status, prefix_note))
 
     def post_error(self, request_id: int, message: str) -> None:
         self._ui_queue.put(("error", request_id, message))
@@ -293,6 +307,11 @@ class MeaningPopupManager:
                     if req_id == self._current_request_id:
                         self._finalize_answer()
 
+                elif kind == "cached_result":
+                    _, req_id, answer, status, prefix_note = event
+                    if req_id == self._current_request_id:
+                        self._show_cached_body(answer, status, prefix_note)
+
                 elif kind == "error":
                     _, req_id, message = event
                     if req_id == self._current_request_id:
@@ -313,6 +332,7 @@ class MeaningPopupManager:
         self._current_request_id = request_id
         self._current_term = term
         self._current_answer = ""
+        self._current_is_eli10 = False
         self._is_pinned = False
 
         if self._popup is None or not self._popup.winfo_exists():
@@ -461,6 +481,23 @@ class MeaningPopupManager:
         )
         self._copy_btn.pack(side="left", padx=(6, 0))
 
+        self._retry_btn = tk.Button(
+            footer,
+            text="Retry",
+            command=self._handle_retry_click,
+            bg=BG_BUTTON,
+            fg=TEXT_PRIMARY,
+            activebackground=BG_BUTTON_HOVER,
+            activeforeground=TEXT_PRIMARY,
+            disabledforeground=TEXT_MUTED,
+            bd=0,
+            font=("Segoe UI", 8),
+            padx=8,
+            pady=4,
+            cursor="hand2",
+        )
+        self._retry_btn.pack(side="left", padx=(6, 0))
+
         self._status_label = tk.Label(
             footer,
             text="Esc to close",
@@ -559,11 +596,28 @@ class MeaningPopupManager:
                 self._status_label.config(text="Esc to close")
         self._set_streaming(False)
 
+    def _show_cached_body(self, answer: str, status: str, prefix_note: str) -> None:
+        self._current_answer = answer
+        if self._text_box:
+            self._text_box.config(state="normal")
+            self._text_box.delete("1.0", "end")
+            if prefix_note:
+                self._text_box.insert("end", prefix_note, "accent")
+            self._text_box.insert("end", answer)
+            self._text_box.config(state="disabled")
+            self._resize_to_fit_text()
+        if self._status_label:
+            self._status_label.config(text=status)
+        self._set_streaming(False)
+
     def _set_streaming(self, streaming: bool) -> None:
         self._is_streaming = streaming
+        has_term = bool(self._current_term)
+        state = "disabled" if (streaming or not has_term) else "normal"
         if self._eli10_btn:
-            has_term = bool(self._current_term)
-            self._eli10_btn.config(state="disabled" if (streaming or not has_term) else "normal")
+            self._eli10_btn.config(state=state)
+        if self._retry_btn:
+            self._retry_btn.config(state=state)
 
     def _toggle_pin(self) -> None:
         self._is_pinned = not self._is_pinned
@@ -576,7 +630,13 @@ class MeaningPopupManager:
     def _handle_eli10_click(self) -> None:
         if self._is_streaming or not self._current_term:
             return
+        self._current_is_eli10 = True
         self._on_eli10_request(self._current_request_id, self._current_term, self._current_answer)
+
+    def _handle_retry_click(self) -> None:
+        if self._is_streaming or not self._current_term or not self._on_retry_request:
+            return
+        self._on_retry_request(self._current_term, self._current_is_eli10)
 
     def _handle_copy_click(self) -> None:
         text_to_copy = self._current_answer.strip()
