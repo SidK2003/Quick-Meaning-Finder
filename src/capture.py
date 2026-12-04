@@ -1,13 +1,12 @@
 """
-capture_basic.py — Phase 1 text capture and safety filters.
+capture.py — System-wide text capture and safety filters (Phase 2).
 
-Before sending a simulated Ctrl+C, we:
-1. Check which app is currently focused and skip excluded apps (terminals,
-   password managers, etc.) so Ctrl+C never kills a running terminal command.
-2. Try Windows UI Automation (`TextPattern`) first — this reads highlighted text
-   directly without touching your clipboard.
-3. Fall back to a safe Ctrl+C copy (used for apps like Brave's PDF viewer)
-   while restoring your previous clipboard text afterward.
+Handles both manual hotkey triggers and automatic mouse-selection triggers
+across all Windows applications (Brave, Chrome, PDFs, Word, VS Code, Notepad,
+etc.) while skipping places where text capture is unsafe or unwanted:
+- Terminals & shells (where simulated Ctrl+C interrupts running commands)
+- Password managers
+- Direct3D fullscreen games / presentation mode
 """
 
 import ctypes
@@ -18,8 +17,9 @@ import time
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+shell32 = ctypes.WinDLL("shell32", use_last_error=True)
 
-# Win32 constants for process inspection, keyboard input, and clipboard
+# Win32 constants for process inspection, cursor checks, keyboard input, and clipboard
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 CF_UNICODETEXT = 13
 GMEM_MOVEABLE = 0x0002
@@ -38,10 +38,16 @@ VK_LMENU = 0xA4
 VK_RMENU = 0xA5
 VK_C = 0x43
 
+# Standard Windows I-beam text cursor resource ID
+IDC_IBEAM = 32513
+CURSOR_SHOWING = 0x00000001
 
-# ---------------------------------------------------------------------------
-# ctypes Structures required by Win32 SendInput
-# ---------------------------------------------------------------------------
+# SHQueryUserNotificationState value for exclusive Direct3D fullscreen games.
+# Note: QUNS_BUSY (2) is also returned on Windows 11 during Focus Assist / DND
+# or maximized apps, so we must ONLY treat QUNS_RUNNING_D3D_FULL_SCREEN (3) as a game!
+QUNS_RUNNING_D3D_FULL_SCREEN = 3
+
+
 class KEYBDINPUT(ctypes.Structure):
     _fields_ = [
         ("wVk", wintypes.WORD),
@@ -86,7 +92,16 @@ class INPUT(ctypes.Structure):
     ]
 
 
-# Configure Win32 function signatures cleanly so 64-bit pointers never truncate
+class CURSORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("hCursor", wintypes.HANDLE),
+        ("ptScreenPos", wintypes.POINT),
+    ]
+
+
+# Configure Win32 API signatures safely for 64-bit Windows
 kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
 kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
 kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
@@ -112,6 +127,15 @@ user32.GetClipboardSequenceNumber.argtypes = []
 user32.GetClipboardSequenceNumber.restype = wintypes.DWORD
 user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
 user32.SendInput.restype = wintypes.UINT
+user32.LoadCursorW.argtypes = [wintypes.HINSTANCE, ctypes.c_void_p]
+user32.LoadCursorW.restype = wintypes.HANDLE
+user32.GetCursorInfo.argtypes = [ctypes.POINTER(CURSORINFO)]
+user32.GetCursorInfo.restype = wintypes.BOOL
+shell32.SHQueryUserNotificationState.argtypes = [ctypes.POINTER(ctypes.c_int)]
+shell32.SHQueryUserNotificationState.restype = ctypes.c_long
+
+# Shared handle for the standard Windows text-selection I-beam cursor
+_SYSTEM_IBEAM_HANDLE = user32.LoadCursorW(None, ctypes.c_void_p(IDC_IBEAM))
 
 
 def get_cursor_pos() -> tuple[int, int]:
@@ -120,6 +144,35 @@ def get_cursor_pos() -> tuple[int, int]:
     if user32.GetCursorPos(ctypes.byref(pt)):
         return pt.x, pt.y
     return 400, 300
+
+
+def is_cursor_ibeam() -> bool:
+    """
+    Return True if the global Windows cursor is currently the text-selection I-beam.
+
+    This helps distinguish highlighting text (in Brave, PDFs, Word, Notepad, etc.)
+    from dragging window borders, sliders, icons, or scrollbars.
+    """
+    if not _SYSTEM_IBEAM_HANDLE:
+        return True
+
+    ci = CURSORINFO()
+    ci.cbSize = ctypes.sizeof(CURSORINFO)
+    if not user32.GetCursorInfo(ctypes.byref(ci)):
+        return False
+    return bool(ci.flags & CURSOR_SHOWING) and (ci.hCursor == _SYSTEM_IBEAM_HANDLE)
+
+
+def is_fullscreen_game_active() -> bool:
+    """
+    Ask Windows whether an exclusive Direct3D fullscreen game currently owns
+    the screen.
+    """
+    state = ctypes.c_int(0)
+    hr = shell32.SHQueryUserNotificationState(ctypes.byref(state))
+    if hr != 0:
+        return False
+    return state.value == QUNS_RUNNING_D3D_FULL_SCREEN
 
 
 def get_foreground_process_name() -> str | None:
@@ -151,9 +204,8 @@ def try_uia_selected_text() -> str | None:
     """
     Attempt to read highlighted text using Windows UI Automation (no clipboard).
 
-    Works cleanly in many native Windows apps, browsers, and editors, while
-    returning None in apps whose renderer doesn't expose TextPattern (such as
-    some PDF viewers).
+    Works cleanly in many native Windows apps and editors, while returning None
+    in apps whose renderer doesn't expose TextPattern (such as some PDF viewers).
     """
     try:
         import comtypes
@@ -216,12 +268,7 @@ def _open_clipboard_with_retry(retries: int = 8) -> bool:
 
 
 def _read_clipboard_text() -> tuple[bool, str | None]:
-    """
-    Read current Unicode text from the Windows clipboard.
-
-    Returns:
-        (had_text_format, text_or_None)
-    """
+    """Return `(had_text_format, text_or_None)` from the Windows clipboard."""
     if not _open_clipboard_with_retry():
         return False, None
     try:
@@ -242,7 +289,7 @@ def _read_clipboard_text() -> tuple[bool, str | None]:
 
 
 def _write_clipboard_text(text: str | None) -> None:
-    """Restore text (or clear clipboard if `text` is None)."""
+    """Restore clipboard Unicode text (or empty it if `text` is None)."""
     if not _open_clipboard_with_retry():
         return
     try:
@@ -250,7 +297,6 @@ def _write_clipboard_text(text: str | None) -> None:
         if text is None:
             return
 
-        # Windows CF_UNICODETEXT requires UTF-16LE with a null terminator
         raw_bytes = (text + "\0").encode("utf-16-le")
         hmem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(raw_bytes))
         if not hmem:
@@ -283,11 +329,10 @@ def _key_event(vk: int, key_up: bool = False) -> INPUT:
 
 def _send_ctrl_c() -> None:
     """
-    Release any held hotkey modifiers (such as Shift/Alt) first, then send Ctrl+C.
+    Release any held modifier keys (such as Shift/Alt) first, then send Ctrl+C.
 
-    Releasing Shift is critical: if the user pressed Ctrl+Shift+Space and still
-    holds Shift slightly, sending 'C' without releasing Shift would trigger
-    Ctrl+Shift+C (Browser DevTools) instead of Copy!
+    Releasing Shift prevents triggering Ctrl+Shift+C (Browser DevTools) when
+    capturing right after Shift+Click or Ctrl+Shift+Space.
     """
     release_events = [
         _key_event(vk, key_up=True)
@@ -321,7 +366,6 @@ def copy_selection_via_clipboard() -> str | None:
 
     _send_ctrl_c()
 
-    # Wait up to ~250ms for the target app to update the Windows clipboard
     copied = False
     deadline = time.monotonic() + 0.25
     while time.monotonic() < deadline:
@@ -335,7 +379,6 @@ def copy_selection_via_clipboard() -> str | None:
 
     _, new_text = _read_clipboard_text()
 
-    # Restore previous clipboard text if there was any (or clear if it was empty)
     if had_prev_text:
         _write_clipboard_text(prev_text)
     else:
@@ -344,14 +387,33 @@ def copy_selection_via_clipboard() -> str | None:
     return new_text.strip() if new_text else None
 
 
-def capture_selected_text(excluded_processes: tuple[str, ...]) -> tuple[str | None, str | None]:
+def is_meaningful_selection(text: str, max_auto_chars: int = 400) -> bool:
+    """
+    Filter out accidental 1-character clicks, pure punctuation, or massive drags
+    when showing the automatic floating button.
+    """
+    if not text or len(text) > max_auto_chars:
+        return False
+    alnum_count = sum(1 for ch in text if ch.isalnum())
+    return alnum_count >= 2
+
+
+def capture_selected_text(
+    excluded_processes: tuple[str, ...],
+    max_chars: int = 400,
+    check_fullscreen: bool = True,
+) -> tuple[str | None, str | None]:
     """
     Capture currently highlighted text from the active window.
 
     Returns:
         (selected_text, status_reason)
-        - status_reason is None on success, or "excluded_app" / "no_selection".
+        - status_reason is None on success, or one of:
+          "fullscreen_app", "excluded_app:<exe>", "no_selection".
     """
+    if check_fullscreen and is_fullscreen_game_active():
+        return None, "fullscreen_app"
+
     proc_name = get_foreground_process_name()
     if proc_name and proc_name in excluded_processes:
         return None, f"excluded_app:{proc_name}"
@@ -368,7 +430,7 @@ def capture_selected_text(excluded_processes: tuple[str, ...]) -> tuple[str | No
 
     # Collapse weird PDF linebreaks/multiple spaces cleanly and cap length
     cleaned = " ".join(text.split())
-    if len(cleaned) > 400:
-        cleaned = cleaned[:400].rsplit(" ", 1)[0]
+    if len(cleaned) > max_chars:
+        cleaned = cleaned[:max_chars].rsplit(" ", 1)[0]
 
     return cleaned, None

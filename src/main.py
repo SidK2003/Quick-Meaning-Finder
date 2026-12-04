@@ -1,40 +1,46 @@
 """
-main.py — Entry point for Quick Meaning Finder (Phase 1).
+main.py — Entry point for Quick Meaning Finder (Phase 2).
 
 Run this file via:
     .\\.venv\\Scripts\\python.exe -m src.main
 
-Phase 1 lets you highlight any text anywhere on Windows (Brave PDFs, web pages,
-Word, VS Code, Notepad, etc.) and press the global hotkey (`Ctrl+Shift+Space`)
-to stream a concise explanation in a small floating card.
+Phase 2 adds system-wide text selection detection:
+- Highlight any word or phrase with your cursor in Brave, PDFs, Word, VS Code,
+  Notepad, etc., and a tiny non-intrusive "Explain" button appears nearby.
+- Click it (or press the global hotkey `Ctrl+Shift+Space`) to open the small
+  explanation card and stream the meaning from your local GPU model.
+- Terminals, password managers, and fullscreen games are skipped automatically.
 """
 
 # ==============================================================================
 # USER SETTINGS — Customize these directly here!
 # ==============================================================================
-IDLE_UNLOAD_SECONDS = 180   # Unload model from GPU VRAM after 3 minutes of idle time (0 = stay loaded)
-HOTKEY = "Ctrl+Shift+Space" # Global shortcut to explain currently highlighted text
-GPU_LAYERS = 99             # 99 = Eco-GPU on your RTX 4070 Super, 0 = CPU-only (0 MB VRAM)
-CONTEXT_SIZE = 2048         # Small context keeps active VRAM lean (~1.8-2.2 GB)
+IDLE_UNLOAD_SECONDS = 180      # Unload model from GPU VRAM after 3 minutes of idle time (0 = stay loaded)
+HOTKEY = "Ctrl+Shift+Space"    # Manual shortcut to explain highlighted text anytime
+AUTO_FLOAT_BUTTON = True       # Show the floating "Explain" button automatically after highlighting text
+FLOAT_BUTTON_TIMEOUT_MS = 3500 # Auto-hide the floating button after 3.5 seconds if ignored
+REQUIRE_IBEAM_CURSOR = True    # Only trigger auto-button when cursor looks like text selection (IDC_IBEAM)
+GPU_LAYERS = 99                # 99 = Eco-GPU on your RTX 4070 Super, 0 = CPU-only (0 MB VRAM)
+CONTEXT_SIZE = 2048            # Small context keeps active VRAM lean (~1.8-2.2 GB)
 MODEL_PATH = "models/Qwen3.5-2B-Q4_K_M.gguf"
 # ==============================================================================
 
 import argparse
 import atexit
 import signal
-import sys
 import threading
 
-from .capture_basic import capture_selected_text, get_cursor_pos
+from .capture import capture_selected_text, get_cursor_pos, is_meaningful_selection
 from .config import load_config
 from .hotkey import GlobalHotkeyListener
 from .llm_client import LlamaClient
 from .llm_server import LlamaServerManager
+from .mouse_hook import MouseSelectionMonitor
 from .popup_ui import MeaningPopupManager
 
 
 class QuickMeaningApp:
-    """Connects hotkey capture, the managed local LLM server, and the popup UI."""
+    """Connects system-wide mouse/hotkey capture, local LLM server, and popup UI."""
 
     def __init__(self) -> None:
         # Merge top-level USER SETTINGS above with optional data/config.json
@@ -42,6 +48,9 @@ class QuickMeaningApp:
             overrides={
                 "idle_unload_seconds": IDLE_UNLOAD_SECONDS,
                 "hotkey": HOTKEY,
+                "auto_float_button": AUTO_FLOAT_BUTTON,
+                "float_button_timeout_ms": FLOAT_BUTTON_TIMEOUT_MS,
+                "require_ibeam_cursor": REQUIRE_IBEAM_CURSOR,
                 "gpu_layers": GPU_LAYERS,
                 "context_size": CONTEXT_SIZE,
                 "model_path": MODEL_PATH,
@@ -60,29 +69,41 @@ class QuickMeaningApp:
         self.popup = MeaningPopupManager(
             on_eli10_request=self._handle_eli10_request,
             on_close_request=self._cancel_active_stream,
+            on_float_click=self._on_float_button_clicked,
+            float_timeout_ms=self.config.float_button_timeout_ms,
         )
         self.hotkey_listener = GlobalHotkeyListener(
             hotkey_str=self.config.hotkey,
             callback=self._on_hotkey_triggered,
         )
+        self.mouse_monitor: MouseSelectionMonitor | None = None
+        if self.config.auto_float_button:
+            self.mouse_monitor = MouseSelectionMonitor(
+                on_selection_candidate=self._on_selection_candidate,
+                on_dismiss=self.popup.post_hide_float_button,
+                require_ibeam=self.config.require_ibeam_cursor,
+            )
 
     def start(self, test_term: str | None = None) -> None:
-        """Start the idle watchdog, register the global hotkey, and enter UI loop."""
+        """Start the idle watchdog, hotkey/mouse hooks, and enter the UI loop."""
         self.server.start_watchdog()
         self.hotkey_listener.start()
+        if self.mouse_monitor is not None:
+            self.mouse_monitor.start()
 
-        print("=" * 60)
-        print("Quick Meaning Finder — Phase 1 Running")
-        print(f"  Hotkey            : {self.config.hotkey}")
+        print("=" * 64)
+        print("Quick Meaning Finder — Phase 2 Running")
+        print(f"  Auto Float Button : {'ON' if self.mouse_monitor else 'OFF'} "
+              f"(IBEAM filter={'ON' if self.config.require_ibeam_cursor else 'OFF'})")
+        print(f"  Manual Hotkey     : {self.config.hotkey}")
         print(f"  Model             : {self.config.model_path.name}")
         print(f"  GPU Layers        : {self.config.gpu_layers} (Eco-GPU)")
         print(f"  Idle VRAM Unload  : {self.config.idle_unload_seconds}s")
-        print("  Tip               : Highlight text anywhere, then press the hotkey.")
+        print("  Tip               : Highlight any text with your mouse -> click Explain!")
         print("  Exit              : Press Ctrl+C in this terminal.")
-        print("=" * 60)
+        print("=" * 64)
 
         if test_term:
-            # Optional CLI test mode: immediately open card for a sample word
             x, y = get_cursor_pos()
             self._start_lookup(test_term, x, y, eli10=False)
 
@@ -92,13 +113,15 @@ class QuickMeaningApp:
             self.shutdown()
 
     def shutdown(self) -> None:
-        """Cleanly stop streams, hotkey listener, and llama-server (freeing VRAM)."""
+        """Cleanly stop hooks, streams, hotkey listener, and llama-server (freeing VRAM)."""
         with self._shutdown_lock:
             if self._is_shutting_down:
                 return
             self._is_shutting_down = True
 
         self._cancel_active_stream()
+        if self.mouse_monitor is not None:
+            self.mouse_monitor.stop()
         self.hotkey_listener.stop()
         self.server.shutdown()
         self.popup.stop()
@@ -116,10 +139,38 @@ class QuickMeaningApp:
             self._cancel_event = threading.Event()
             return self._request_counter, self._cancel_event
 
+    def _on_selection_candidate(
+        self,
+        x: int,
+        y: int,
+        _ibeam_seen: bool,
+        _is_double_click: bool,
+    ) -> None:
+        """
+        Called off-hook after a drag/double-click/Shift+Click selection finishes.
+        Reads the selected text safely and shows the floating 'Explain' pill.
+        """
+        selected_text, skip_reason = capture_selected_text(self.config.excluded_processes)
+        if skip_reason or not selected_text:
+            return
+        if not is_meaningful_selection(selected_text):
+            return
+
+        self.popup.post_show_float_button(selected_text, x, y)
+
+    def _on_float_button_clicked(self, term: str, x: int, y: int) -> None:
+        """Called when the user clicks the floating 'Explain' pill."""
+        self._start_lookup(term, x, y, eli10=False)
+
     def _on_hotkey_triggered(self) -> None:
         """Runs on a background thread when the user presses the global hotkey."""
+        self.popup.post_hide_float_button()
         x, y = get_cursor_pos()
         selected_text, skip_reason = capture_selected_text(self.config.excluded_processes)
+
+        if skip_reason == "fullscreen_app":
+            print("[capture] Skipped: fullscreen app active.")
+            return
 
         if skip_reason and skip_reason.startswith("excluded_app:"):
             proc = skip_reason.split(":", 1)[1]
@@ -203,7 +254,7 @@ class QuickMeaningApp:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Quick Meaning Finder (Phase 1)")
+    parser = argparse.ArgumentParser(description="Quick Meaning Finder (Phase 2)")
     parser.add_argument(
         "--test-term",
         type=str,
@@ -215,7 +266,6 @@ def main() -> int:
     app = QuickMeaningApp()
     atexit.register(app.shutdown)
 
-    # Allow clean Ctrl+C exit even while tkinter mainloop is running
     def _sigint_handler(_sig, _frame):
         print("\n[app] Shutting down cleanly...")
         app.shutdown()

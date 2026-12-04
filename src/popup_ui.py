@@ -37,6 +37,20 @@ CARD_WIDTH = 360
 MIN_TEXT_LINES = 3
 MAX_TEXT_LINES = 11
 
+# Extended Win32 styles for the floating quick-search button
+GWL_EXSTYLE = -20
+WS_EX_TOOLWINDOW = 0x00000080
+WS_EX_NOACTIVATE = 0x08000000
+SW_SHOWNOACTIVATE = 4
+
+_user32 = ctypes.WinDLL("user32", use_last_error=True)
+_user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+_user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+_user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+_user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+_user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+_user32.ShowWindow.restype = wintypes.BOOL
+
 
 class RECT(ctypes.Structure):
     _fields_ = [
@@ -89,6 +103,22 @@ def _apply_win11_rounded_corners(window: tk.Toplevel) -> None:
         pass
 
 
+def _make_non_activating_toolwindow(window: tk.Toplevel) -> None:
+    """
+    Mark a Toplevel window as WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW so it never
+    steals focus from the user's browser/PDF/editor or shows up in Alt+Tab.
+    """
+    try:
+        window.update_idletasks()
+        hwnd = ctypes.windll.user32.GetAncestor(window.winfo_id(), 2)
+        if not hwnd:
+            hwnd = window.winfo_id()
+        ex_style = _user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
+        _user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+    except Exception:
+        pass
+
+
 def _get_work_area_for_point(x: int, y: int) -> tuple[int, int, int, int]:
     """Return `(left, top, right, bottom)` work area of the monitor under `(x, y)`."""
     try:
@@ -113,11 +143,15 @@ class MeaningPopupManager:
         self,
         on_eli10_request: Callable[[int, str, str | None], None],
         on_close_request: Callable[[], None],
+        on_float_click: Callable[[str, int, int], None] | None = None,
+        float_timeout_ms: int = 3500,
     ) -> None:
         _enable_dpi_awareness()
 
         self._on_eli10_request = on_eli10_request
         self._on_close_request = on_close_request
+        self._on_float_click = on_float_click
+        self._float_timeout_ms = float_timeout_ms
 
         # Hidden root keeps tkinter alive in the background without a taskbar window
         self.root = tk.Tk()
@@ -131,6 +165,13 @@ class MeaningPopupManager:
         self._eli10_btn: tk.Button | None = None
         self._copy_btn: tk.Button | None = None
         self._pin_btn: tk.Button | None = None
+
+        # Phase 2: Floating quick-search button state
+        self._float_win: tk.Toplevel | None = None
+        self._float_label: tk.Label | None = None
+        self._float_after_id: str | None = None
+        self._float_term: str = ""
+        self._float_pos: tuple[int, int] = (0, 0)
 
         self._current_request_id = 0
         self._current_term = ""
@@ -177,6 +218,14 @@ class MeaningPopupManager:
     def post_notice(self, request_id: int, title: str, message: str, x: int, y: int) -> None:
         self._ui_queue.put(("notice", request_id, title, message, x, y))
 
+    def post_show_float_button(self, term: str, x: int, y: int) -> None:
+        """Show the tiny quick-search pill near `(x, y)` without stealing focus."""
+        self._ui_queue.put(("show_float", term, x, y))
+
+    def post_hide_float_button(self) -> None:
+        """Hide the floating quick-search button if it is visible."""
+        self._ui_queue.put(("hide_float",))
+
     # -----------------------------------------------------------------------
     # Main-thread queue dispatcher
     # -----------------------------------------------------------------------
@@ -187,12 +236,21 @@ class MeaningPopupManager:
                 kind = event[0]
 
                 if kind == "quit_app":
+                    self._hide_float_button()
                     self._destroy_popup()
                     self.root.quit()
                     return
 
+                elif kind == "show_float":
+                    _, term, x, y = event
+                    self._show_float_button(term, x, y)
+
+                elif kind == "hide_float":
+                    self._hide_float_button()
+
                 elif kind == "open_card":
                     _, req_id, term, x, y, status = event
+                    self._hide_float_button()
                     self._open_card(req_id, term, x, y, status)
 
                 elif kind == "switch_request":
@@ -564,3 +622,104 @@ class MeaningPopupManager:
             except Exception:
                 pass
             self._popup = None
+
+    # -----------------------------------------------------------------------
+    # Phase 2: Floating Quick-Search Pill (main thread only)
+    # -----------------------------------------------------------------------
+    def _ensure_float_window(self) -> None:
+        if self._float_win is not None and self._float_win.winfo_exists():
+            return
+
+        win = tk.Toplevel(self.root)
+        win.withdraw()
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg=BORDER_COLOR)
+
+        inner = tk.Frame(win, bg=BG_CARD)
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+
+        lbl = tk.Label(
+            inner,
+            text="Explain",
+            bg=BG_CARD,
+            fg=TEXT_PRIMARY,
+            font=("Segoe UI", 9, "bold"),
+            padx=11,
+            pady=5,
+            cursor="hand2",
+        )
+        lbl.pack()
+
+        def _on_enter(_e: tk.Event) -> None:
+            lbl.config(bg=BG_PIN_ACTIVE, fg="#FFFFFF")
+
+        def _on_leave(_e: tk.Event) -> None:
+            lbl.config(bg=BG_CARD, fg=TEXT_PRIMARY)
+
+        def _on_click(_e: tk.Event) -> None:
+            term = self._float_term
+            x, y = self._float_pos
+            self._hide_float_button()
+            if self._on_float_click and term:
+                self._on_float_click(term, x, y)
+
+        lbl.bind("<Enter>", _on_enter)
+        lbl.bind("<Leave>", _on_leave)
+        lbl.bind("<Button-1>", _on_click)
+
+        self._float_win = win
+        self._float_label = lbl
+        _make_non_activating_toolwindow(win)
+        _apply_win11_rounded_corners(win)
+
+    def _show_float_button(self, term: str, x: int, y: int) -> None:
+        self._ensure_float_window()
+        if not self._float_win or not self._float_label:
+            return
+
+        if self._float_after_id is not None:
+            try:
+                self.root.after_cancel(self._float_after_id)
+            except Exception:
+                pass
+            self._float_after_id = None
+
+        self._float_term = term
+        self._float_pos = (x, y)
+        self._float_label.config(bg=BG_CARD, fg=TEXT_PRIMARY)
+
+        self._float_win.update_idletasks()
+        w = max(72, self._float_win.winfo_reqwidth())
+        h = max(28, self._float_win.winfo_reqheight())
+        left, top, right, bottom = _get_work_area_for_point(x, y)
+
+        # Place slightly above-right of the cursor (or flip below if near top edge)
+        pos_x = x + 10
+        pos_y = y - h - 10
+        if pos_x + w > right - 8:
+            pos_x = max(left + 8, x - w - 10)
+        if pos_y < top + 8:
+            pos_y = min(bottom - h - 8, y + 18)
+
+        self._float_win.geometry(f"{w}x{h}+{pos_x}+{pos_y}")
+
+        # Ensure WS_EX_NOACTIVATE is set before showing so browser/PDF keeps focus
+        _make_non_activating_toolwindow(self._float_win)
+        hwnd = _user32.GetAncestor(self._float_win.winfo_id(), 2) or self._float_win.winfo_id()
+        self._float_win.deiconify()
+        _user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
+        self._float_win.lift()
+
+        self._float_after_id = self.root.after(self._float_timeout_ms, self._hide_float_button)
+
+    def _hide_float_button(self) -> None:
+        if self._float_after_id is not None:
+            try:
+                self.root.after_cancel(self._float_after_id)
+            except Exception:
+                pass
+            self._float_after_id = None
+
+        if self._float_win is not None and self._float_win.winfo_exists():
+            self._float_win.withdraw()

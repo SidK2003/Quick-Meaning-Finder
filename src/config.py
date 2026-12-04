@@ -57,8 +57,13 @@ class AppConfig:
     # Set to 0 to keep the model loaded permanently.
     idle_unload_seconds: int = 180
 
-    # Global shortcut for Phase 1 manual trigger
+    # Global shortcut for manual trigger
     hotkey: str = "Ctrl+Shift+Space"
+
+    # Phase 2: Floating quick-search button settings
+    auto_float_button: bool = True
+    float_button_timeout_ms: int = 3500
+    require_ibeam_cursor: bool = True
 
     # Generation settings
     enable_thinking: bool = False
@@ -74,9 +79,13 @@ class AppConfig:
             "pwsh.exe",
             "mintty.exe",
             "conemu64.exe",
+            "alacritty.exe",
+            "wezterm-gui.exe",
+            "hyper.exe",
             "1password.exe",
             "bitwarden.exe",
             "keepass.exe",
+            "keepassxc.exe",
         )
     )
 
@@ -124,6 +133,12 @@ def load_config(overrides: dict | None = None) -> AppConfig:
         cfg.idle_unload_seconds = max(0, int(merged_data["idle_unload_seconds"]))
     if "hotkey" in merged_data:
         cfg.hotkey = str(merged_data["hotkey"])
+    if "auto_float_button" in merged_data:
+        cfg.auto_float_button = bool(merged_data["auto_float_button"])
+    if "float_button_timeout_ms" in merged_data:
+        cfg.float_button_timeout_ms = max(500, int(merged_data["float_button_timeout_ms"]))
+    if "require_ibeam_cursor" in merged_data:
+        cfg.require_ibeam_cursor = bool(merged_data["require_ibeam_cursor"])
     if "enable_thinking" in merged_data:
         cfg.enable_thinking = bool(merged_data["enable_thinking"])
     if "temperature" in merged_data:

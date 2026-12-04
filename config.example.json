@@ -7,6 +7,9 @@
   "context_size": 2048,
   "idle_unload_seconds": 180,
   "hotkey": "Ctrl+Shift+Space",
+  "auto_float_button": true,
+  "float_button_timeout_ms": 3500,
+  "require_ibeam_cursor": true,
   "enable_thinking": false,
   "temperature": 0.1,
   "max_tokens": 120,
@@ -17,8 +20,12 @@
     "pwsh.exe",
     "mintty.exe",
     "ConEmu64.exe",
+    "alacritty.exe",
+    "wezterm-gui.exe",
+    "hyper.exe",
     "1Password.exe",
     "Bitwarden.exe",
-    "KeePass.exe"
+    "KeePass.exe",
+    "KeePassXC.exe"
   ]
 }
