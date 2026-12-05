@@ -17,6 +17,18 @@ from PIL import Image, ImageDraw
 import pystray
 
 
+def _format_bytes(size: int) -> str:
+    if size < 1024:
+        return f"{size} B"
+    value = float(size)
+    for unit in ("KiB", "MiB"):
+        value /= 1024
+        if value < 1024:
+            return f"{value:.1f} {unit}"
+    return f"{value / 1024:.1f} GiB"
+
+
+
 def _create_tray_image(paused: bool = False) -> Image.Image:
     """
     Draw a crisp 64x64 rounded badge icon in memory using Pillow.
@@ -47,6 +59,7 @@ class TrayController:
         on_toggle_gpu_mode: Callable[[], None],
         is_model_loaded: Callable[[], bool],
         on_unload_vram: Callable[[], None],
+        get_cache_size: Callable[[], int],
         get_cache_count: Callable[[], int],
         on_clear_cache: Callable[[], None],
         on_open_settings: Callable[[], None],
@@ -61,6 +74,7 @@ class TrayController:
         self._on_toggle_gpu_mode = on_toggle_gpu_mode
         self._is_model_loaded = is_model_loaded
         self._on_unload_vram = on_unload_vram
+        self._get_cache_size = get_cache_size
         self._get_cache_count = get_cache_count
         self._on_clear_cache = on_clear_cache
         self._on_open_settings = on_open_settings
@@ -115,7 +129,7 @@ class TrayController:
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(
-                lambda _item: f"Clear Cache ({self._get_cache_count()} saved)",
+                lambda _item: f"Clear Cache ({_format_bytes(self._get_cache_size())})",
                 self._handle_clear_cache,
                 enabled=lambda _item: self._get_cache_count() > 0,
             ),

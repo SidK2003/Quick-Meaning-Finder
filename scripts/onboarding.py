@@ -1,12 +1,12 @@
 """
-onboarding.py — Interactive first-run setup wizard run inside the terminal by `start.bat`.
+onboarding.py — Interactive setup and preferences wizard run inside the terminal by `start.bat`.
 
-Guides a first-time user through:
+Guides the user through:
 1. Brief intro explaining how Quick Meaning Finder works.
 2. Downloading `llama-server` (CUDA or CPU) + the local `.gguf` model strictly
    into `runtime/` and `models/` inside this project folder if missing.
 3. Automatic NVIDIA GPU detection with a clear GPU vs CPU mode summary.
-4. Simple one-time setup toggles (Windows Auto-Start, Auto Floating Button) +
+4. Saved preferences (Windows Auto-Start, Auto Floating Button) +
    letting the user know settings can be toggled anytime from the tray icon.
 5. Launching the app silently into the system tray and closing the terminal.
 """
@@ -28,7 +28,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from scripts.download_llm import MODEL_PRESETS, MODELS_DIR, download_llama_server, download_model  # noqa: E402
 from scripts.stop_app import main as stop_running_app  # noqa: E402
 from src.autostart import is_autostart_enabled, set_autostart  # noqa: E402
-from src.config import DATA_DIR, USER_CONFIG_FILE, load_config, save_user_config  # noqa: E402
+from src.config import DATA_DIR, USER_CONFIG_FILE, load_config, save_user_config, update_user_config  # noqa: E402
 from src.gpu_check import detect_nvidia_gpu, has_cuda_backend  # noqa: E402
 
 
@@ -84,19 +84,23 @@ def run_onboarding(no_launch: bool = False) -> int:
     os.chdir(PROJECT_ROOT)
     cfg = load_config()
 
-    print()
-    print("=" * 68)
-    print("  Quick Meaning Finder — First-Time Setup & Walkthrough")
-    print("=" * 68)
-    print("  What this app does:")
-    print("  - Highlight any word, phrase, or sentence anywhere on Windows")
-    print("    (browsers, PDFs, Word, VS Code, Notepad, etc.).")
-    print("  - Click the floating 'Explain' button (or press Ctrl+Shift+Space)")
-    print("    to get a fast, plain-English explanation right next to your cursor.")
-    print("  - 100% local & private: everything stays strictly inside this folder:")
-    print(f"      {PROJECT_ROOT}")
-    print("=" * 68)
-    print()
+    if ONBOARDED_MARKER.exists():
+        print("Quick Meaning Finder settings")
+        print("Press Enter to keep each current choice.")
+    else:
+        print()
+        print("=" * 68)
+        print("  Quick Meaning Finder — First-Time Setup & Walkthrough")
+        print("=" * 68)
+        print("  What this app does:")
+        print("  - Highlight any word, phrase, or sentence anywhere on Windows")
+        print("    (browsers, PDFs, Word, VS Code, Notepad, etc.).")
+        print("  - Click the floating 'Explain' button (or press Ctrl+Shift+Space)")
+        print("    to get a fast, plain-English explanation right next to your cursor.")
+        print("  - 100% local & private: everything stays strictly inside this folder:")
+        print(f"      {PROJECT_ROOT}")
+        print("=" * 68)
+        print()
 
     # 1. Check / download llama-server & GGUF model inside project folder
     if not cfg.server_exe.is_file():
@@ -122,17 +126,13 @@ def run_onboarding(no_launch: bool = False) -> int:
     print("--- Hardware Check ---")
     if gpu.has_nvidia_gpu and cuda_ready:
         print(f"  [GPU] Compatible NVIDIA GPU found: {gpu.gpu_name}")
-        print(f"  [GPU] Running in Eco-GPU mode (auto-unloads after {cfg.idle_unload_seconds}s idle to free VRAM).")
-        cfg.gpu_layers = 99
-    elif gpu.has_nvidia_gpu and not cuda_ready:
-        print(f"  [GPU] Detected {gpu.gpu_name}, but CUDA backend is not in runtime/llama.")
-        print("  [CPU] Falling back to CPU mode (you can run download_llm.py --backend cuda later).")
-        cfg.gpu_layers = 0
+        print(f"  Compute mode: {'Eco-GPU' if cfg.gpu_layers > 0 else 'CPU'}")
     else:
-        print("  [CPU] No compatible NVIDIA GPU found — running in CPU mode.")
-        cfg.gpu_layers = 0
+        print("  [CPU] Using CPU mode because GPU acceleration is unavailable.")
+        if not USER_CONFIG_FILE.exists():
+            cfg.gpu_layers = 0
 
-    # 3. Interactive one-time setup prompts
+    # 3. Review saved preferences
     print()
     print("--- Quick Preferences ---")
     print("  (Tip: After setup, right-click the blue magnifying-glass icon in your")
@@ -162,7 +162,10 @@ def run_onboarding(no_launch: bool = False) -> int:
     print(f"   -> Auto Floating Button: {'ON' if enable_float else 'PAUSED (use Ctrl+Shift+Space)'}")
 
     # Persist config + onboarding marker strictly inside data/
-    save_user_config(cfg)
+    if USER_CONFIG_FILE.exists():
+        update_user_config({"auto_float_button": enable_float})
+    else:
+        save_user_config(cfg)
     ONBOARDED_MARKER.parent.mkdir(parents=True, exist_ok=True)
     ONBOARDED_MARKER.write_text(
         json.dumps(

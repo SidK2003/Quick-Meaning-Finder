@@ -45,7 +45,7 @@ Powered by a **100% local LLM** (`llama-server`), it runs privately on your own 
 
    Setup checks the configured model file. If an existing Python environment cannot run, setup saves it under `.cache/venv-backup-*` before creating a replacement.
 
-   *(Optional)* To re-run the terminal setup wizard anytime, run `.\start.bat --setup`. To manually run setup or re-download models via PowerShell:
+   *(Optional)* Run `.\start.bat` again to change Windows auto-start and the floating button. Press Enter to keep a saved choice. The wizard applies the settings by restarting the tray app if it is running. To manually run setup or re-download models via PowerShell:
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
    .\.venv\Scripts\python.exe .\scripts\download_llm.py
@@ -56,7 +56,7 @@ Powered by a **100% local LLM** (`llama-server`), it runs privately on your own 
 ## Usage
 
 ### Start & Stop the App
-- **Start:** Double-click **`start.bat`** (runs quietly in the background in your system tray with zero terminal clutter; or use `powershell -ExecutionPolicy Bypass -File .\run.ps1` for console logs).
+- **Start:** Double-click **`start.bat`** to review your settings and launch in the system tray. For console logs use `powershell -ExecutionPolicy Bypass -File .\run.ps1`.
 - **Stop:** Double-click **`end.bat`** (cleanly stops both the tray app and `llama-server.exe`).
 
 ### How It Works
@@ -65,6 +65,7 @@ Powered by a **100% local LLM** (`llama-server`), it runs privately on your own 
 - **Simplify:** Click **"Explain like I'm 10"** on the popup card for a simpler breakdown.
 - **System Tray:** Right-click the tray icon to:
   - Pause / Resume the floating button
+  - Clear cached definitions (the menu shows the size of `data/cache.db`; an empty SQLite database still uses some space)
   - Unload VRAM manually
   - Toggle Eco-GPU vs. CPU mode
   - Toggle **Start on Windows Boot** (keeps model unloaded until first lookup)

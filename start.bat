@@ -12,7 +12,9 @@ set "TEMP=%PROJECT_ROOT%\.cache\tmp"
 set "PIP_CACHE_DIR=%PROJECT_ROOT%\.cache\pip"
 
 set "FORCE_SETUP=0"
+if "%~1"=="" set "FORCE_SETUP=1"
 for %%A in (%*) do (
+    if /I "%%~A"=="--no-launch" set "FORCE_SETUP=1"
     if /I "%%~A"=="--setup" set "FORCE_SETUP=1"
 )
 
@@ -39,7 +41,7 @@ if "%NEED_SETUP%"=="0" (
     exit /b 0
 )
 
-title Quick Meaning Finder - First-Time Setup
+title Quick Meaning Finder - Settings
 echo.
 echo ====================================================================
 echo   Quick Meaning Finder - Setup ^& Launch

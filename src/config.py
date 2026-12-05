@@ -166,7 +166,6 @@ def load_config(defaults: dict | None = None) -> AppConfig:
 
 def save_user_config(cfg: AppConfig) -> Path:
     """Persist current settings to `data/config.json` (gitignored)."""
-    USER_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "model_path": _to_portable_path(cfg.model_path),
         "server_exe": _to_portable_path(cfg.server_exe),
@@ -186,6 +185,19 @@ def save_user_config(cfg: AppConfig) -> Path:
         "max_tokens": cfg.max_tokens,
         "excluded_processes": list(cfg.excluded_processes),
     }
-    with open(USER_CONFIG_FILE, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2)
+    return update_user_config(payload)
+
+
+def update_user_config(changes: dict) -> Path:
+    """Merge preferences into the current file and publish a complete JSON document."""
+    USER_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    saved = json.loads(USER_CONFIG_FILE.read_text(encoding="utf-8")) if USER_CONFIG_FILE.exists() else {}
+    saved.update(changes)
+    with tempfile.NamedTemporaryFile(dir=USER_CONFIG_FILE.parent, delete=False) as temp:
+        path = Path(temp.name)
+    try:
+        path.write_text(json.dumps(saved, indent=2), encoding="utf-8")
+        path.replace(USER_CONFIG_FILE)
+    finally:
+        path.unlink(missing_ok=True)
     return USER_CONFIG_FILE

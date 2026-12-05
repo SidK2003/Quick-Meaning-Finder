@@ -103,6 +103,9 @@ class DefinitionCache:
             )
             self._conn.commit()
 
+    def size_bytes(self) -> int:
+        return self.db_path.stat().st_size
+
     def count(self) -> int:
         """Return total number of cached entries."""
         with self._lock:
@@ -114,7 +117,10 @@ class DefinitionCache:
         with self._lock:
             cur = self._conn.execute("DELETE FROM definitions")
             self._conn.commit()
-            return int(cur.rowcount or 0)
+            removed = cur.rowcount
+            if removed:
+                self._conn.execute("VACUUM")
+            return removed
 
     def close(self) -> None:
         """Close the SQLite connection cleanly on shutdown."""

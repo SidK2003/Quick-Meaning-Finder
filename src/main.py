@@ -123,6 +123,7 @@ class QuickMeaningApp:
                 on_toggle_gpu_mode=self._toggle_gpu_mode,
                 is_model_loaded=self.server.is_running,
                 on_unload_vram=lambda: self.server.unload("tray manual unload"),
+                get_cache_size=lambda: self.cache.size_bytes() if self.cache else 0,
                 get_cache_count=lambda: self.cache.count() if self.cache else 0,
                 on_clear_cache=self._clear_cache,
                 on_open_settings=self._open_user_settings,
