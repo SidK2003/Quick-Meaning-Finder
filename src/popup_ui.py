@@ -42,8 +42,11 @@ GWL_EXSTYLE = -20
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_NOACTIVATE = 0x08000000
 SW_SHOWNOACTIVATE = 4
+GA_ROOT = 2
 
 _user32 = ctypes.WinDLL("user32", use_last_error=True)
+_user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+_user32.GetAncestor.restype = wintypes.HWND
 _user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
 _user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
 _user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
@@ -161,6 +164,8 @@ class MeaningPopupManager:
 
         self._ui_queue: queue.Queue[tuple] = queue.Queue()
         self._popup: tk.Toplevel | None = None
+        self._popup_hwnd: int | None = None
+        self._drag_offset: tuple[int, int] | None = None
         self._text_box: tk.Text | None = None
         self._term_label: tk.Label | None = None
         self._status_label: tk.Label | None = None
@@ -239,12 +244,14 @@ class MeaningPopupManager:
         """Hide the floating quick-search button if it is visible."""
         self._ui_queue.put(("hide_float",))
 
-    def post_dismiss_on_input(self, click_point: tuple[int, int] | None = None) -> bool:
-        """Queue input for the open card, with a point for clicks over our windows."""
+    def post_dismiss_on_input(self, clicked_window: int | None = None) -> bool:
+        """Dismiss the open card on a key press or a click outside it."""
         popup = self._popup
         if popup is None:
             return False
-        self._ui_queue.put(("dismiss_on_input", popup, click_point))
+        # Use the window hit at button-down even if the card has since moved.
+        if clicked_window is None or clicked_window != self._popup_hwnd:
+            self._ui_queue.put(("dismiss_on_input", popup))
         return True
 
     # -----------------------------------------------------------------------
@@ -270,9 +277,9 @@ class MeaningPopupManager:
                     self._hide_float_button()
 
                 elif kind == "dismiss_on_input":
-                    _, popup, click_point = event
+                    _, popup = event
                     if popup is self._popup:
-                        self._dismiss_on_input(click_point)
+                        self.close_popup()
 
                 elif kind == "open_card":
                     _, req_id, term, x, y, status = event
@@ -346,6 +353,7 @@ class MeaningPopupManager:
         self._current_answer = ""
         self._current_is_eli10 = False
         self._is_pinned = False
+        self._drag_offset = None
 
         if self._popup is None or not self._popup.winfo_exists():
             self._build_popup_window()
@@ -364,6 +372,8 @@ class MeaningPopupManager:
 
         self._opened_at_ms = int(self.root.tk.call("clock", "milliseconds"))
         self._popup.deiconify()
+        hwnd = self._popup.winfo_id()
+        self._popup_hwnd = _user32.GetAncestor(hwnd, GA_ROOT) or hwnd
         self._popup.lift()
         self._popup.focus_force()
 
@@ -378,7 +388,7 @@ class MeaningPopupManager:
         card = tk.Frame(win, bg=BG_CARD)
         card.pack(fill="both", expand=True, padx=1, pady=1)
 
-        # --- Header ---
+        # --- Header (draggable) ---
         header = tk.Frame(card, bg=BG_HEADER, height=34)
         header.pack(fill="x")
         header.pack_propagate(False)
@@ -423,6 +433,11 @@ class MeaningPopupManager:
             cursor="hand2",
         )
         self._pin_btn.pack(side="right", padx=4, pady=5)
+
+        for widget in (header, self._term_label):
+            widget.bind("<ButtonPress-1>", self._start_drag)
+            widget.bind("<B1-Motion>", self._drag_popup)
+            widget.bind("<ButtonRelease-1>", self._end_drag)
 
         # --- Body (auto-sizing explanation text) ---
         body_frame = tk.Frame(card, bg=BG_CARD)
@@ -657,12 +672,20 @@ class MeaningPopupManager:
             button.config(text="Copied!")
             self.root.after(1400, lambda: button.config(text="Copy") if button.winfo_exists() else None)
 
-    def _dismiss_on_input(self, click_point: tuple[int, int] | None) -> None:
-        if click_point is not None:
-            widget = self.root.winfo_containing(*click_point)
-            if widget is not None and widget.winfo_toplevel() is self._popup:
-                return
-        self.close_popup()
+    def _start_drag(self, event: tk.Event) -> None:
+        if self._popup is not None:
+            self._drag_offset = (
+                event.x_root - self._popup.winfo_x(),
+                event.y_root - self._popup.winfo_y(),
+            )
+
+    def _drag_popup(self, event: tk.Event) -> None:
+        if self._popup is not None and self._drag_offset is not None:
+            dx, dy = self._drag_offset
+            self._popup.geometry(f"+{event.x_root - dx}+{event.y_root - dy}")
+
+    def _end_drag(self, _event: tk.Event) -> None:
+        self._drag_offset = None
 
     def _on_popup_key(self, _event: tk.Event) -> str:
         self.close_popup()
@@ -688,6 +711,8 @@ class MeaningPopupManager:
         popup = self._popup
         if popup is not None:
             self._popup = None
+            self._popup_hwnd = None
+            self._drag_offset = None
             self._current_request_id = 0
             try:
                 popup.destroy()

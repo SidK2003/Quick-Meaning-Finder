@@ -44,6 +44,7 @@ TRACKED_MOUSE_MESSAGES = (*MOUSE_BUTTON_DOWN, WM_LBUTTONUP, WM_MOUSEWHEEL)
 VK_SHIFT = 0x10
 VK_CONTROL = 0x11
 VK_MENU = 0x12
+GA_ROOT = 2
 
 # Minimum drag distance in pixels to count as a text-selection drag
 MIN_DRAG_DISTANCE_PX = 12
@@ -73,6 +74,8 @@ user32.CallNextHookEx.argtypes = [wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM,
 user32.CallNextHookEx.restype = LRESULT
 user32.WindowFromPoint.argtypes = [wintypes.POINT]
 user32.WindowFromPoint.restype = wintypes.HWND
+user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetAncestor.restype = wintypes.HWND
 user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 user32.GetWindowThreadProcessId.restype = wintypes.DWORD
 user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
@@ -86,14 +89,16 @@ def _is_key_down(vk: int) -> bool:
     return bool(user32.GetAsyncKeyState(vk) & 0x8000)
 
 
-def _is_point_in_own_process(pt: wintypes.POINT, own_pid: int) -> bool:
-    """Return True if screen point `(pt.x, pt.y)` is over one of our own Tk windows."""
+def _own_window_at_point(pt: wintypes.POINT, own_pid: int) -> int | None:
+    """Return the top-level window under the point if it belongs to this app."""
     hwnd = user32.WindowFromPoint(pt)
     if not hwnd:
-        return False
+        return None
     pid = wintypes.DWORD()
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    return pid.value == own_pid
+    if pid.value != own_pid:
+        return None
+    return user32.GetAncestor(hwnd, GA_ROOT) or hwnd
 
 
 class MouseSelectionMonitor:
@@ -103,7 +108,7 @@ class MouseSelectionMonitor:
         self,
         on_selection_candidate: Callable[[int, int, bool, bool], None],
         on_dismiss: Callable[[], None],
-        on_button_down: Callable[[tuple[int, int] | None], bool],
+        on_button_down: Callable[[int | None], bool],
         is_selection_enabled: Callable[[], bool],
         require_ibeam: bool = True,
     ) -> None:
@@ -111,7 +116,7 @@ class MouseSelectionMonitor:
         Args:
             on_selection_candidate: Callback `(x, y, ibeam_seen, is_double_click)`.
             on_dismiss: Callback invoked when user clicks outside or scrolls.
-            on_button_down: Dispatch a popup click, with coordinates for our own windows.
+            on_button_down: Dispatch a popup click with the handle of an app window, if hit.
                 Returns whether a card was open. Called directly on the hook thread.
             is_selection_enabled: Whether mouse gestures should trigger text capture.
             require_ibeam: Only emit candidates when cursor was `IDC_IBEAM`.
@@ -213,14 +218,14 @@ class MouseSelectionMonitor:
             x, y = info.pt.x, info.pt.y
 
             if w_param in MOUSE_BUTTON_DOWN:
-                in_own = _is_point_in_own_process(info.pt, self._own_pid)
-                card_open = self._on_button_down((x, y) if in_own else None)
-                if not in_own:
+                own_window = _own_window_at_point(info.pt, self._own_pid)
+                card_open = self._on_button_down(own_window)
+                if own_window is None:
                     self._event_queue.put(("dismiss",))
                 if w_param == WM_LBUTTONDOWN:
                     self._down_pos = None
                     self._down_ibeam = False
-                    if card_open or in_own:
+                    if card_open or own_window is not None:
                         # Closing or using a card should not start another selection.
                         self._last_click_pos = None
                     elif self._is_selection_enabled():
@@ -269,7 +274,7 @@ class MouseSelectionMonitor:
                 self._down_pos = None
 
             elif w_param == WM_MOUSEWHEEL:
-                if not _is_point_in_own_process(info.pt, self._own_pid):
+                if _own_window_at_point(info.pt, self._own_pid) is None:
                     self._event_queue.put(("dismiss",))
 
         return user32.CallNextHookEx(self._hook_handle, n_code, w_param, l_param)
