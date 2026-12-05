@@ -105,7 +105,6 @@ class QuickMeaningApp:
         self._is_shutting_down = False
 
         self.popup = MeaningPopupManager(
-            on_eli10_request=self._handle_eli10_request,
             on_close_request=self._cancel_active_stream,
             on_float_click=self._on_float_button_clicked,
             on_retry_request=self._handle_retry_request,
@@ -184,7 +183,7 @@ class QuickMeaningApp:
 
         if test_term:
             x, y = get_cursor_pos()
-            self._start_lookup(test_term, x, y, eli10=False, bypass_cache=False)
+            self._start_lookup(test_term, x, y)
 
         try:
             self.popup.run_mainloop()
@@ -344,12 +343,12 @@ class QuickMeaningApp:
 
         if self._instant_explain_enabled:
             self.popup.post_hide_float_button()
-            self._start_lookup(selected_text, x, y, eli10=False, bypass_cache=False)
+            self._start_lookup(selected_text, x, y)
         else:
             self.popup.post_show_float_button(selected_text, x, y)
 
     def _on_float_button_clicked(self, term: str, x: int, y: int) -> None:
-        self._start_lookup(term, x, y, eli10=False, bypass_cache=False)
+        self._start_lookup(term, x, y)
 
     def _on_hotkey_triggered(self) -> None:
         if self.popup.post_dismiss_on_input():
@@ -378,52 +377,27 @@ class QuickMeaningApp:
             )
             return
 
-        self._start_lookup(selected_text, x, y, eli10=False, bypass_cache=False)
+        self._start_lookup(selected_text, x, y)
 
-    def _handle_eli10_request(self, _old_req_id: int, term: str, _prev_answer: str | None) -> None:
-        req_id, cancel_event = self._next_request()
-        self.popup.post_switch_request(
-            req_id,
-            status="Simplifying...",
-            prefix_note="Simple explanation:\n",
-        )
-
-        threading.Thread(
-            target=self._run_stream_worker,
-            args=(req_id, term, cancel_event, True, False),
-            daemon=True,
-        ).start()
-
-    def _handle_retry_request(self, term: str, is_eli10: bool) -> None:
+    def _handle_retry_request(self, term: str) -> None:
         """Bypass cache and stream a fresh explanation from the local LLM."""
         req_id, cancel_event = self._next_request()
-        prefix = "Simple explanation:\n" if is_eli10 else ""
-        self.popup.post_switch_request(
-            req_id,
-            status="Retrying...",
-            prefix_note=prefix,
-        )
+        self.popup.post_switch_request(req_id, status="Retrying...")
 
         threading.Thread(
             target=self._run_stream_worker,
-            args=(req_id, term, cancel_event, is_eli10, True),
+            args=(req_id, term, cancel_event),
+            kwargs={"bypass_cache": True},
             daemon=True,
         ).start()
 
-    def _start_lookup(
-        self,
-        term: str,
-        x: int,
-        y: int,
-        eli10: bool,
-        bypass_cache: bool,
-    ) -> None:
+    def _start_lookup(self, term: str, x: int, y: int) -> None:
         req_id, cancel_event = self._next_request()
         self.popup.post_open_card(req_id, term, x, y, "Looking up...")
 
         threading.Thread(
             target=self._run_stream_worker,
-            args=(req_id, term, cancel_event, eli10, bypass_cache),
+            args=(req_id, term, cancel_event),
             daemon=True,
         ).start()
 
@@ -432,24 +406,21 @@ class QuickMeaningApp:
         req_id: int,
         term: str,
         cancel_event: threading.Event,
-        eli10: bool,
-        bypass_cache: bool,
+        *,
+        bypass_cache: bool = False,
     ) -> None:
         """Check SQLite cache first; on miss, wake/query llama-server and cache result."""
-        mode = "eli10" if eli10 else "normal"
         model_name = self.config.model_path.name
-        prefix_note = "Simple explanation:\n" if eli10 else ""
 
         try:
             # 1. Fast SQLite cache path (does NOT wake llama-server or use VRAM!)
             if self.cache is not None and not bypass_cache:
-                cached = self.cache.get(term, mode, model_name)
+                cached = self.cache.get(term, model_name)
                 if cached and not cancel_event.is_set():
                     self.popup.post_cached_result(
                         req_id,
                         answer=cached,
                         status="Cached · Esc to close",
-                        prefix_note=prefix_note,
                     )
                     return
 
@@ -460,17 +431,13 @@ class QuickMeaningApp:
             if cancel_event.is_set():
                 return
 
-            if not eli10 and not bypass_cache:
+            if not bypass_cache:
                 self.popup.post_begin_stream(req_id)
             self.popup.post_status(req_id, "Streaming...")
 
             collected: list[str] = []
             with self.server.use():
-                for token in self.client.stream_explanation(
-                    term,
-                    cancel_event=cancel_event,
-                    eli10=eli10,
-                ):
+                for token in self.client.stream_explanation(term, cancel_event=cancel_event):
                     if cancel_event.is_set():
                         return
                     collected.append(token)
@@ -479,7 +446,7 @@ class QuickMeaningApp:
             if not cancel_event.is_set():
                 full_answer = "".join(collected).strip()
                 if self.cache is not None and full_answer:
-                    self.cache.put(term, mode, model_name, full_answer)
+                    self.cache.put(term, model_name, full_answer)
                     self._refresh_tray()
                 self.popup.post_done(req_id)
 

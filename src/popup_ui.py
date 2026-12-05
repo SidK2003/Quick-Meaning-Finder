@@ -30,7 +30,6 @@ BG_PIN_ACTIVE = "#2563EB"
 BORDER_COLOR = "#3F3F46"
 TEXT_PRIMARY = "#F4F4F5"
 TEXT_MUTED = "#A1A1AA"
-TEXT_ACCENT = "#93C5FD"
 TEXT_WARNING = "#FBBF24"
 
 CARD_WIDTH = 360
@@ -144,15 +143,13 @@ class MeaningPopupManager:
 
     def __init__(
         self,
-        on_eli10_request: Callable[[int, str, str | None], None],
         on_close_request: Callable[[], None],
         on_float_click: Callable[[str, int, int], None] | None = None,
-        on_retry_request: Callable[[str, bool], None] | None = None,
+        on_retry_request: Callable[[str], None] | None = None,
         float_timeout_ms: int = 3500,
     ) -> None:
         _enable_dpi_awareness()
 
-        self._on_eli10_request = on_eli10_request
         self._on_close_request = on_close_request
         self._on_float_click = on_float_click
         self._on_retry_request = on_retry_request
@@ -169,7 +166,6 @@ class MeaningPopupManager:
         self._text_box: tk.Text | None = None
         self._term_label: tk.Label | None = None
         self._status_label: tk.Label | None = None
-        self._eli10_btn: tk.Button | None = None
         self._copy_btn: tk.Button | None = None
         self._retry_btn: tk.Button | None = None
         self._pin_btn: tk.Button | None = None
@@ -184,7 +180,6 @@ class MeaningPopupManager:
         self._current_request_id = 0
         self._current_term = ""
         self._current_answer = ""
-        self._current_is_eli10 = False
         self._is_pinned = False
         self._is_streaming = False
         self._opened_at_ms = 0
@@ -204,15 +199,15 @@ class MeaningPopupManager:
     def post_open_card(self, request_id: int, term: str, x: int, y: int, status: str) -> None:
         self._ui_queue.put(("open_card", request_id, term, x, y, status))
 
-    def post_switch_request(self, request_id: int, status: str, prefix_note: str = "") -> None:
-        """Switch an already-open card to a new request ID (used by Explain like I'm 10)."""
-        self._ui_queue.put(("switch_request", request_id, status, prefix_note))
+    def post_switch_request(self, request_id: int, status: str) -> None:
+        """Switch an already-open card to a new request ID for a retry."""
+        self._ui_queue.put(("switch_request", request_id, status))
 
     def post_status(self, request_id: int, status: str) -> None:
         self._ui_queue.put(("status", request_id, status))
 
-    def post_begin_stream(self, request_id: int, prefix_note: str = "") -> None:
-        self._ui_queue.put(("begin_stream", request_id, prefix_note))
+    def post_begin_stream(self, request_id: int) -> None:
+        self._ui_queue.put(("begin_stream", request_id))
 
     def post_token(self, request_id: int, token: str) -> None:
         self._ui_queue.put(("token", request_id, token))
@@ -225,10 +220,9 @@ class MeaningPopupManager:
         request_id: int,
         answer: str,
         status: str = "Cached",
-        prefix_note: str = "",
     ) -> None:
         """Render an instant SQLite cache hit without waking llama-server."""
-        self._ui_queue.put(("cached_result", request_id, answer, status, prefix_note))
+        self._ui_queue.put(("cached_result", request_id, answer, status))
 
     def post_error(self, request_id: int, message: str) -> None:
         self._ui_queue.put(("error", request_id, message))
@@ -287,21 +281,18 @@ class MeaningPopupManager:
                     self._open_card(req_id, term, x, y, status)
 
                 elif kind == "switch_request" and self._popup is not None:
-                    _, req_id, status, prefix_note = event
+                    _, req_id, status = event
                     self._current_request_id = req_id
                     self._current_answer = ""
                     if self._status_label:
                         self._status_label.config(text=status)
-                    self._replace_body_text(
-                        prefix_note,
-                        color=TEXT_ACCENT if prefix_note else TEXT_PRIMARY,
-                    )
+                    self._replace_body_text("")
                     self._set_streaming(True)
 
                 elif kind == "notice":
                     _, req_id, title, message, x, y = event
                     self._open_card(req_id, title, x, y, "Info")
-                    self._replace_body_text(message, color=TEXT_MUTED)
+                    self._replace_body_text(message, tag="muted")
                     self._set_streaming(False)
 
                 elif kind == "status":
@@ -310,10 +301,10 @@ class MeaningPopupManager:
                         self._status_label.config(text=status)
 
                 elif kind == "begin_stream":
-                    _, req_id, prefix_note = event
+                    _, req_id = event
                     if req_id == self._current_request_id:
                         self._current_answer = ""
-                        self._replace_body_text(prefix_note, color=TEXT_ACCENT if prefix_note else TEXT_PRIMARY)
+                        self._replace_body_text("")
                         self._set_streaming(True)
 
                 elif kind == "token":
@@ -327,14 +318,14 @@ class MeaningPopupManager:
                         self._finalize_answer()
 
                 elif kind == "cached_result":
-                    _, req_id, answer, status, prefix_note = event
+                    _, req_id, answer, status = event
                     if req_id == self._current_request_id:
-                        self._show_cached_body(answer, status, prefix_note)
+                        self._show_cached_body(answer, status)
 
                 elif kind == "error":
                     _, req_id, message = event
                     if req_id == self._current_request_id:
-                        self._replace_body_text(message, color=TEXT_WARNING)
+                        self._replace_body_text(message, tag="warn")
                         self._set_streaming(False)
                         if self._status_label:
                             self._status_label.config(text="Error")
@@ -351,7 +342,6 @@ class MeaningPopupManager:
         self._current_request_id = request_id
         self._current_term = term
         self._current_answer = ""
-        self._current_is_eli10 = False
         self._is_pinned = False
         self._drag_offset = None
 
@@ -366,7 +356,7 @@ class MeaningPopupManager:
         if self._pin_btn:
             self._pin_btn.config(bg=BG_BUTTON, text="Pin")
 
-        self._replace_body_text(status, color=TEXT_MUTED)
+        self._replace_body_text(status, tag="muted")
         self._set_streaming(True)
         self._position_near_cursor(x, y)
 
@@ -457,35 +447,17 @@ class MeaningPopupManager:
             padx=2,
             pady=2,
         )
-        self._text_box.tag_configure("accent", foreground=TEXT_ACCENT, font=("Segoe UI", 9, "bold"))
         self._text_box.tag_configure("muted", foreground=TEXT_MUTED)
         self._text_box.tag_configure("warn", foreground=TEXT_WARNING)
         self._text_box.config(state="disabled")
         self._text_box.pack(fill="both", expand=True)
 
-        # --- Footer (ELI10 + Copy + Status) ---
+        # --- Footer (Copy + Retry + Status) ---
         divider = tk.Frame(card, bg=BORDER_COLOR, height=1)
         divider.pack(fill="x", padx=10)
 
         footer = tk.Frame(card, bg=BG_CARD, height=38)
         footer.pack(fill="x", padx=10, pady=6)
-
-        self._eli10_btn = tk.Button(
-            footer,
-            text="Explain like I'm 10",
-            command=self._handle_eli10_click,
-            bg=BG_BUTTON,
-            fg=TEXT_PRIMARY,
-            activebackground=BG_BUTTON_HOVER,
-            activeforeground=TEXT_PRIMARY,
-            disabledforeground=TEXT_MUTED,
-            bd=0,
-            font=("Segoe UI", 8, "bold"),
-            padx=10,
-            pady=4,
-            cursor="hand2",
-        )
-        self._eli10_btn.pack(side="left")
 
         self._copy_btn = tk.Button(
             footer,
@@ -501,7 +473,7 @@ class MeaningPopupManager:
             pady=4,
             cursor="hand2",
         )
-        self._copy_btn.pack(side="left", padx=(6, 0))
+        self._copy_btn.pack(side="left")
 
         self._retry_btn = tk.Button(
             footer,
@@ -578,17 +550,13 @@ class MeaningPopupManager:
             y = max(top + 8, bottom - new_h - 8)
         self._popup.geometry(f"{CARD_WIDTH}x{new_h}+{x}+{y}")
 
-    def _replace_body_text(self, text: str, color: str = TEXT_PRIMARY) -> None:
+    def _replace_body_text(self, text: str, tag: str = "") -> None:
         if not self._text_box:
             return
         self._text_box.config(state="normal")
         self._text_box.delete("1.0", "end")
         if text:
-            tag = "accent" if color == TEXT_ACCENT else ("muted" if color == TEXT_MUTED else ("warn" if color == TEXT_WARNING else None))
-            if tag:
-                self._text_box.insert("end", text, tag)
-            else:
-                self._text_box.insert("end", text)
+            self._text_box.insert("end", text, tag)
         self._text_box.config(state="disabled")
         self._resize_to_fit_text()
 
@@ -608,7 +576,7 @@ class MeaningPopupManager:
             self._replace_body_text(
                 "Unknown term — the local AI is not sure about this one.\n"
                 "(Optional Wikipedia fallback will be added in Phase 4.)",
-                color=TEXT_WARNING,
+                tag="warn",
             )
             if self._status_label:
                 self._status_label.config(text="Unknown term")
@@ -617,16 +585,9 @@ class MeaningPopupManager:
                 self._status_label.config(text="Any key closes")
         self._set_streaming(False)
 
-    def _show_cached_body(self, answer: str, status: str, prefix_note: str) -> None:
+    def _show_cached_body(self, answer: str, status: str) -> None:
         self._current_answer = answer
-        if self._text_box:
-            self._text_box.config(state="normal")
-            self._text_box.delete("1.0", "end")
-            if prefix_note:
-                self._text_box.insert("end", prefix_note, "accent")
-            self._text_box.insert("end", answer)
-            self._text_box.config(state="disabled")
-            self._resize_to_fit_text()
+        self._replace_body_text(answer)
         if self._status_label:
             self._status_label.config(text=status)
         self._set_streaming(False)
@@ -635,8 +596,6 @@ class MeaningPopupManager:
         self._is_streaming = streaming
         has_term = bool(self._current_term)
         state = "disabled" if (streaming or not has_term) else "normal"
-        if self._eli10_btn:
-            self._eli10_btn.config(state=state)
         if self._retry_btn:
             self._retry_btn.config(state=state)
 
@@ -648,16 +607,10 @@ class MeaningPopupManager:
                 text="Pinned" if self._is_pinned else "Pin",
             )
 
-    def _handle_eli10_click(self) -> None:
-        if self._is_streaming or not self._current_term:
-            return
-        self._current_is_eli10 = True
-        self._on_eli10_request(self._current_request_id, self._current_term, self._current_answer)
-
     def _handle_retry_click(self) -> None:
         if self._is_streaming or not self._current_term or not self._on_retry_request:
             return
-        self._on_retry_request(self._current_term, self._current_is_eli10)
+        self._on_retry_request(self._current_term)
 
     def _handle_copy_click(self) -> None:
         text_to_copy = self._current_answer.strip()

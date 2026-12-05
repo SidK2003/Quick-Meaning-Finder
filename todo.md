@@ -7,7 +7,7 @@
   - Bundled `llama-server.exe` (CUDA 12.4) + `Qwen3.5-2B-Q4_K_M.gguf` downloaded into `runtime/` and `models/` (`scripts/download_llm.py`).
 - [x] **Phase 1 — Core Eco-GPU Engine, Popup UI & Hotkey**
   - Managed `llama-server.exe` with customizable `IDLE_UNLOAD_SECONDS` in `src/main.py`.
-  - Streaming SSE client with anti-hallucination `"Unknown term"` guardrail and `"Explain like I'm 10"` button.
+  - Streaming SSE client with one plain-language prompt and an `"Unknown term"` fallback.
   - Sleek frameless dark `tkinter` card + global hotkey (`Ctrl+Shift+Space`).
 
 - [x] **Phase 2 — System-Wide Floating Button & Smart Capture**
