@@ -8,6 +8,7 @@
   "idle_unload_seconds": 180,
   "hotkey": "Ctrl+Shift+Space",
   "auto_float_button": true,
+  "instant_explain_mode": false,
   "float_button_timeout_ms": 3500,
   "require_ibeam_cursor": true,
   "tray_notifications": true,

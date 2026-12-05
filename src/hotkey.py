@@ -1,8 +1,8 @@
 """
-hotkey.py — Lightweight global hotkey listener using Win32 `RegisterHotKey`.
+hotkey.py — Global hotkey listener and popup keyboard dismissal on Windows.
 
-Uses Python's built-in `ctypes` + a small message-loop thread so Windows itself
-notifies us whenever the user presses the hotkey (zero polling, zero extra libs).
+Uses Python's built-in `ctypes` and a message-loop thread to receive the
+registered shortcut and detect key presses while the explainer is open.
 """
 
 import ctypes
@@ -16,6 +16,11 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 WM_HOTKEY = 0x0312
 WM_QUIT = 0x0012
+WH_KEYBOARD_LL = 13
+WM_KEYDOWN = 0x0100
+WM_KEYUP = 0x0101
+WM_SYSKEYDOWN = 0x0104
+WM_SYSKEYUP = 0x0105
 
 # Win32 RegisterHotKey modifier bitflags
 MOD_ALT = 0x0001
@@ -23,6 +28,24 @@ MOD_CONTROL = 0x0002
 MOD_SHIFT = 0x0004
 MOD_WIN = 0x0008
 MOD_NOREPEAT = 0x4000
+
+MODIFIER_KEYS = {
+    MOD_SHIFT: (0xA0, 0xA1),  # Left and right Shift
+    MOD_CONTROL: (0xA2, 0xA3),  # Left and right Ctrl
+    MOD_ALT: (0xA4, 0xA5),  # Left and right Alt
+    MOD_WIN: (0x5B, 0x5C),  # Left and right Windows key
+}
+
+LRESULT = ctypes.c_ssize_t
+HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+user32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD]
+user32.SetWindowsHookExW.restype = wintypes.HHOOK
+user32.UnhookWindowsHookEx.argtypes = [wintypes.HHOOK]
+user32.UnhookWindowsHookEx.restype = wintypes.BOOL
+user32.CallNextHookEx.argtypes = [wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
+user32.CallNextHookEx.restype = LRESULT
+user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+user32.GetAsyncKeyState.restype = wintypes.SHORT
 
 SPECIAL_KEYS = {
     "SPACE": 0x20,
@@ -76,10 +99,25 @@ class GlobalHotkeyListener:
 
     HOTKEY_ID = 1
 
-    def __init__(self, hotkey_str: str, callback: Callable[[], None]) -> None:
+    def __init__(
+        self,
+        hotkey_str: str,
+        callback: Callable[[], None],
+        on_key_down: Callable[[], bool],
+    ) -> None:
         self.hotkey_str = hotkey_str
         self.modifiers, self.vk = parse_hotkey(hotkey_str)
         self.callback = callback
+        self._on_key_down = on_key_down
+        self._key_proc = HOOKPROC(self._keyboard_proc)
+        self._registered = False
+        self._dismissed_modifiers: set[int] = set()
+        self._hotkey_modifier_keys = {
+            key
+            for modifier, keys in MODIFIER_KEYS.items()
+            if self.modifiers & modifier
+            for key in keys
+        }
 
         self._thread: threading.Thread | None = None
         self._thread_id: int | None = None
@@ -110,19 +148,41 @@ class GlobalHotkeyListener:
             self._thread.join(timeout=2.0)
             self._thread = None
 
+    def _keyboard_proc(self, n_code: int, w_param: int, l_param: int) -> int:
+        if n_code >= 0:
+            # vkCode is the first DWORD in the Win32 KBDLLHOOKSTRUCT.
+            vk = ctypes.cast(l_param, ctypes.POINTER(wintypes.DWORD)).contents.value
+            if w_param in (WM_KEYUP, WM_SYSKEYUP):
+                self._dismissed_modifiers.discard(vk)
+            elif w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
+                dismissed = self._on_key_down()
+                if dismissed and vk in self._hotkey_modifier_keys:
+                    self._dismissed_modifiers.add(vk)
+                if self._registered and vk == self.vk and (dismissed or self._dismissed_modifiers):
+                    held = 0
+                    for modifier, keys in MODIFIER_KEYS.items():
+                        if any(user32.GetAsyncKeyState(key) & 0x8000 for key in keys):
+                            held |= modifier
+                    if held == (self.modifiers & ~MOD_NOREPEAT):
+                        # The registered shortcut has already dismissed the open card.
+                        return 1
+        return user32.CallNextHookEx(None, n_code, w_param, l_param)
+
     def _run_loop(self) -> None:
         """Register the hotkey on this thread and process WM_HOTKEY messages."""
         self._thread_id = kernel32.GetCurrentThreadId()
 
-        if not user32.RegisterHotKey(None, self.HOTKEY_ID, self.modifiers, self.vk):
+        self._registered = bool(user32.RegisterHotKey(None, self.HOTKEY_ID, self.modifiers, self.vk))
+        if not self._registered:
             err = ctypes.get_last_error()
             self._register_error = (
                 f"Could not register hotkey '{self.hotkey_str}' (Win32 error {err}). "
                 "Another app may already be using this shortcut."
             )
-            self._ready.set()
-            return
-
+        self._dismissed_modifiers.clear()
+        keyboard_hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._key_proc, None, 0)
+        if not keyboard_hook:
+            print(f"[warning] Could not install the keyboard dismissal hook (Win32 error {ctypes.get_last_error()}).")
         self._ready.set()
         msg = wintypes.MSG()
         try:
@@ -131,5 +191,9 @@ class GlobalHotkeyListener:
                     # Run callback on its own tiny thread so the Win32 message loop stays instant
                     threading.Thread(target=self.callback, daemon=True).start()
         finally:
-            user32.UnregisterHotKey(None, self.HOTKEY_ID)
+            if keyboard_hook:
+                user32.UnhookWindowsHookEx(keyboard_hook)
+            if self._registered:
+                user32.UnregisterHotKey(None, self.HOTKEY_ID)
+                self._registered = False
             self._thread_id = None

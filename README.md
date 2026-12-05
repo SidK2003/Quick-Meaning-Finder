@@ -10,7 +10,7 @@ Powered by a **100% local LLM** (`llama-server`), it runs privately on your own 
 
 ## Why Quick Meaning Finder?
 
-- **One-Click Floating Button:** Highlight any word, phrase, or sentence with your mouse and a sleek, non-focus-stealing **Explain** button appears right beside your cursor.
+- **One-Click Floating Button (or Zero-Click Instant Explain):** Highlight any word, phrase, or sentence with your mouse and click the sleek, non-focus-stealing **Explain** button right beside your cursor—or enable **Instant Explain Mode** from the tray to open explanations directly upon selection.
 - **Global Hotkey (`Ctrl+Shift+Space`):** Prefer the keyboard? Select text anywhere and press `Ctrl+Shift+Space` for an instant popup card.
 - **"Explain Like I'm 10" (ELI10):** Simplify technical jargon or complex explanations into everyday language with a single click inside the card.
 - **Eco-GPU & Idle Auto-Unload:** Streams fast responses on your NVIDIA GPU and automatically frees VRAM after `180s` of inactivity (customizable), so it never slows down your games or creative apps.
@@ -41,9 +41,10 @@ Powered by a **100% local LLM** (`llama-server`), it runs privately on your own 
    On your first launch, a short terminal walkthrough opens to:
    - Create an isolated Python `.venv` and install lightweight dependencies strictly inside this folder (`scripts/setup.ps1`).
    - Automatically detect whether you have an NVIDIA GPU (downloads the CUDA `llama-server` build) or CPU-only PC (downloads the smaller CPU build), plus the `Qwen3.5-2B-Q4_K_M.gguf` model (`scripts/download_llm.py`).
-   - Let you toggle **Windows Auto-Start** (`Yes` / `No`) and **Auto Floating Button** (`On` / `Off`), then launch quietly into your system tray.
+   - Let you toggle **Windows Auto-Start** (`Yes` / `No`), **Instant Explain Mode** (`On` / `Off`), and **Auto Floating Button** (`On` / `Off`), then launch quietly into your system tray.
 
    Setup checks the configured model file. If an existing Python environment cannot run, setup saves it under `.cache/venv-backup-*` before creating a replacement.
+   When setup finishes, press Enter or any other key to dismiss the setup prompt.
 
    *(Optional)* Run `.\start.bat` again to change Windows auto-start and the floating button. Press Enter to keep a saved choice. The wizard applies the settings by restarting the tray app if it is running. To manually run setup or re-download models via PowerShell:
    ```powershell
@@ -60,11 +61,14 @@ Powered by a **100% local LLM** (`llama-server`), it runs privately on your own 
 - **Stop:** Double-click **`end.bat`** (cleanly stops both the tray app and `llama-server.exe`).
 
 ### How It Works
-- **Highlight & Click:** Select any word, phrase, or sentence in any app → click the floating **Explain** button that appears near your cursor.
+- **Highlight & Click (or Instant Explain):** Select any word, phrase, or sentence in any app → click the floating **Explain** button that appears near your cursor (or turn on **Instant Explain Mode** in the tray to skip the button and open explanations directly).
 - **Keyboard Shortcut:** Select text and press **`Ctrl+Shift+Space`**.
 - **Simplify:** Click **"Explain like I'm 10"** on the popup card for a simpler breakdown.
-- **System Tray:** Right-click the tray icon to:
-  - Pause / Resume the floating button
+- **Dismiss the Popup:** Press any key, click outside the popup, or use its **×** button.
+- **System Tray:** Right-click the tray icon to choose your selection behavior:
+  - **Show "Explain" Button on Select** (default floating button)
+  - **Instant Explain Mode (Skips "Explain" Button)** (zero-click popup on selection)
+  - **Only hotkey explains** (use `Ctrl+Shift+Space` to open the popup)
   - Clear cached definitions (the menu shows the size of `data/cache.db`; an empty SQLite database still uses some space)
   - Unload VRAM manually
   - Toggle Eco-GPU vs. CPU mode
@@ -79,7 +83,8 @@ On first run, a local `data/config.json` file is created (based on `config.examp
 - `hotkey`: Global trigger shortcut (default: `"Ctrl+Shift+Space"`)
 - `idle_unload_seconds`: Seconds of inactivity before freeing GPU VRAM (default: `180`)
 - `gpu_layers`: Number of model layers offloaded to GPU (`99` for full GPU, `0` for CPU mode)
-- `auto_float_button`: Enable or disable the floating **Explain** button on text selection
+- `auto_float_button`: Enable or disable automatic mouse-selection triggers
+- `instant_explain_mode`: Skip the floating **Explain** button and open the explanation card directly upon selecting text (default: `false`)
 - `tray_notifications`: Show Windows tray toast notifications for startup GPU/CPU mode and idle VRAM unload (default: `true`)
 - `excluded_processes`: Apps (such as terminals and password managers) where the floating button is disabled
 

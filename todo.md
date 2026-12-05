@@ -21,10 +21,17 @@
   - Single-instance lock (`Local\QuickMeaningFinder_SingleInstance` + `data/app.pid`) + editable `data/config.json` / exclusion list shortcut.
 
 - [x] **Packaging & First-Run Onboarding — One-Click `start.bat` & `end.bat` + Windows Auto-Start** *(User Request)*
-  - Added `start.bat` (`scripts/launch_app.py`, `scripts/onboarding.py`) so cloning the repo and clicking `start.bat` runs an interactive first-time terminal walkthrough, sets up `.venv`/runtime/model strictly inside the project folder, then launches silently in the system tray (no persistent terminal clutter).
+  - Added `start.bat` (`scripts/launch_app.py`, `scripts/onboarding.py`) so cloning the repo and clicking `start.bat` runs an interactive first-time terminal walkthrough, sets up `.venv`/runtime/model strictly inside the project folder, then launches silently in the system tray. The setup window waits for a keypress when setup completes.
   - Added automatic NVIDIA GPU detection (`src/gpu_check.py`) with CPU fallback (both at download time in `scripts/download_llm.py` and at runtime in `src/main.py`) plus clear Windows tray toast notifications (`src/tray.py`) for startup mode and idle VRAM unload.
   - Added `end.bat` (`scripts/stop_app.py` + `ShutdownSignal`) to cleanly and completely stop the tray app and project-local `llama-server.exe`.
   - Added Windows Auto-Start (`src/autostart.py`, `HKCU\...\Run`, also toggleable from the system tray) so the lightweight tray listener starts on boot without loading the AI model.
+
+- [x] **Instant Explain Mode (Zero-Click Auto-Explain)** *(User Request)*
+  - Added an **Instant Explain Mode** toggle in the system tray menu (`src/tray.py`, with a gold corner indicator on the tray icon when active), backed by `instant_explain_mode` in `src/config.py` / `config.example.json` and direct lookup dispatch in `src/main.py` (`_on_selection_candidate`).
+  - Added the **Instant Explain Mode** prompt (`On` / `Off`) into `scripts/onboarding.py` alongside a note that it can be toggled anytime from the system tray icon.
+
+- [x] **Dismiss the Explainer with Mouse or Keyboard**
+  - Close the explainer when the user presses a key or clicks any mouse button outside the card.
 
 ---
 
@@ -45,13 +52,6 @@
 - [ ] **Later UI Polish — Copy Selected Term** *(User Request)*
   - Add an option in the popup card to copy the selected term itself (e.g., a copy icon next to the term header or a **"Copy Term"** button), alongside the existing option to copy the definition.
 
-- [ ] **Later Feature — Instant Lookup Mode (Zero-Click Auto-Explain)** *(User Request)*
-  - Add an **Instant Lookup Mode** toggle to the system tray menu (magnifying-glass icon).
-  - When enabled, selecting any text skips the floating `"Explain"` button completely and pops up the explanation card directly and automatically.
-
 - [ ] **Later Feature — Voice Input (Whisper STT) for Follow-Up Chat** *(User Request)*
   - Add local speech-to-text support (Whisper) so users can speak follow-up questions in the follow-up chat card.
   - **Strict Lazy Loading:** Load and run the Whisper model and STT code only when the user clicks the microphone icon in the follow-up card, minimizing idle RAM/VRAM usage.
-
-- [ ] **Later Onboarding — Add Instant Lookup Toggle to First-Run Setup Wizard** *(User Request)*
-  - Once **Instant Lookup Mode** is implemented, add its `On` / `Off` toggle directly into `scripts/onboarding.py` (the terminal setup wizard already handles intro, live setup/download progress, GPU check, Windows Auto-Start, Auto Floating Button, and closing cleanly once launched).

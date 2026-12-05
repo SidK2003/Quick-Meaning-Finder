@@ -21,6 +21,7 @@ Phase 3 adds daily-driver polish:
 IDLE_UNLOAD_SECONDS = 180      # Unload model from GPU VRAM after 3 minutes of idle time (0 = stay loaded)
 HOTKEY = "Ctrl+Shift+Space"    # Manual shortcut to explain highlighted text anytime
 AUTO_FLOAT_BUTTON = True       # Show the floating "Explain" button automatically after highlighting text
+INSTANT_EXPLAIN_MODE = False    # Skip the "Explain" button and open explanations directly on selection
 FLOAT_BUTTON_TIMEOUT_MS = 3500 # Auto-hide the floating button after 3.5 seconds if ignored
 REQUIRE_IBEAM_CURSOR = True    # Only trigger auto-button when cursor looks like text selection (IDC_IBEAM)
 CACHE_ENABLED = True           # Cache valid answers in data/cache.db for < 5 ms repeat lookups
@@ -61,6 +62,7 @@ class QuickMeaningApp:
                 "idle_unload_seconds": IDLE_UNLOAD_SECONDS,
                 "hotkey": HOTKEY,
                 "auto_float_button": AUTO_FLOAT_BUTTON,
+                "instant_explain_mode": INSTANT_EXPLAIN_MODE,
                 "float_button_timeout_ms": FLOAT_BUTTON_TIMEOUT_MS,
                 "require_ibeam_cursor": REQUIRE_IBEAM_CURSOR,
                 "cache_enabled": CACHE_ENABLED,
@@ -72,6 +74,7 @@ class QuickMeaningApp:
         self._enable_tray = enable_tray
         self._notify_on_start = notify_on_start
         self._auto_float_enabled = self.config.auto_float_button
+        self._instant_explain_enabled = self.config.instant_explain_mode
 
         # Automatic GPU check with clean fallback to CPU mode if needed
         self._gpu_status = detect_nvidia_gpu()
@@ -111,14 +114,22 @@ class QuickMeaningApp:
         self.hotkey_listener = GlobalHotkeyListener(
             hotkey_str=self.config.hotkey,
             callback=self._on_hotkey_triggered,
+            on_key_down=self.popup.post_dismiss_on_input,
         )
-        self._mouse_lock = threading.Lock()
-        self.mouse_monitor: MouseSelectionMonitor | None = None
+        self.mouse_monitor = MouseSelectionMonitor(
+            on_selection_candidate=self._on_selection_candidate,
+            on_dismiss=self.popup.post_hide_float_button,
+            on_button_down=self.popup.post_dismiss_on_input,
+            is_selection_enabled=lambda: self._auto_float_enabled,
+            require_ibeam=self.config.require_ibeam_cursor,
+        )
 
         if self._enable_tray:
             self.tray = TrayController(
                 is_auto_float_enabled=lambda: self._auto_float_enabled,
-                on_toggle_auto_float=self._toggle_auto_float,
+                on_select_float_button=lambda: self._set_selection_mode("float_button"),
+                on_select_instant_explain=lambda: self._set_selection_mode("instant"),
+                on_select_paused=lambda: self._set_selection_mode("paused"),
                 is_gpu_mode=lambda: self.config.gpu_layers > 0,
                 on_toggle_gpu_mode=self._toggle_gpu_mode,
                 is_model_loaded=self.server.is_running,
@@ -131,6 +142,7 @@ class QuickMeaningApp:
                 can_use_gpu=lambda: self._can_use_gpu,
                 is_autostart_enabled=is_autostart_enabled,
                 on_toggle_autostart=self._toggle_autostart,
+                is_instant_explain_enabled=lambda: self._instant_explain_enabled,
             )
 
     def start(self, test_term: str | None = None) -> None:
@@ -142,15 +154,15 @@ class QuickMeaningApp:
         except RuntimeError as err:
             hotkey_active = False
             print(f"[warning] {err} Auto floating button will still run normally.")
-        if self._auto_float_enabled:
-            self._start_mouse_monitor()
+        self.mouse_monitor.start()
         if self.tray is not None:
             self.tray.start()
 
         print("=" * 64)
         print("Quick Meaning Finder — Running")
-        print(f"  Auto Float Button : {'ON' if self._auto_float_enabled else 'PAUSED'} "
+        print(f"  Auto Selection    : {'ON' if self._auto_float_enabled else 'PAUSED'} "
               f"(IBEAM filter={'ON' if self.config.require_ibeam_cursor else 'OFF'})")
+        print(f"  Instant Explain    : {'ON (direct popup)' if self._instant_explain_enabled else 'OFF (floating Explain button)'}")
         print(f"  Manual Hotkey     : {self.config.hotkey if hotkey_active else 'DISABLED (conflict)'}")
         print(f"  SQLite Cache      : {'ON' if self.cache else 'OFF'} "
               f"({self.cache.count() if self.cache else 0} saved)")
@@ -187,7 +199,7 @@ class QuickMeaningApp:
             self._is_shutting_down = True
 
         self._cancel_active_stream()
-        self._stop_mouse_monitor()
+        self.mouse_monitor.stop()
         self.hotkey_listener.stop()
         if self.tray is not None:
             self.tray.stop()
@@ -197,24 +209,8 @@ class QuickMeaningApp:
         self.popup.stop()
 
     # -----------------------------------------------------------------------
-    # Mouse hook start/stop & Tray actions
+    # Tray actions
     # -----------------------------------------------------------------------
-    def _start_mouse_monitor(self) -> None:
-        with self._mouse_lock:
-            if self.mouse_monitor is None:
-                self.mouse_monitor = MouseSelectionMonitor(
-                    on_selection_candidate=self._on_selection_candidate,
-                    on_dismiss=self.popup.post_hide_float_button,
-                    require_ibeam=self.config.require_ibeam_cursor,
-                )
-                self.mouse_monitor.start()
-
-    def _stop_mouse_monitor(self) -> None:
-        with self._mouse_lock:
-            if self.mouse_monitor is not None:
-                self.mouse_monitor.stop()
-                self.mouse_monitor = None
-
     def _build_startup_notification(self) -> str:
         """Build a clear first-launch / startup tray toast message."""
         if self._gpu_fallback_notice:
@@ -243,16 +239,36 @@ class QuickMeaningApp:
         if self.tray is not None:
             self.tray.refresh()
 
-    def _toggle_auto_float(self) -> None:
-        self._auto_float_enabled = not self._auto_float_enabled
-        self.config.auto_float_button = self._auto_float_enabled
-        if self._auto_float_enabled:
-            self._start_mouse_monitor()
-            print("[tray] Auto floating button RESUMED.")
-        else:
+    def _set_selection_mode(self, mode: str) -> None:
+        """Switch between 'float_button', 'instant', and 'paused' selection modes."""
+        if mode == "float_button":
+            self._auto_float_enabled = True
+            self._instant_explain_enabled = False
+            print("[tray] Selection mode: Show 'Explain' button on select.")
+            if self.tray is not None and self.config.tray_notifications:
+                self.tray.notify("Floating 'Explain' button enabled on text selection.")
+        elif mode == "instant":
+            self._auto_float_enabled = True
+            self._instant_explain_enabled = True
             self.popup.post_hide_float_button()
-            self._stop_mouse_monitor()
-            print("[tray] Auto floating button PAUSED (hotkey still active).")
+            print("[tray] Selection mode: Instant Explain ON (direct popup).")
+            if self.tray is not None and self.config.tray_notifications:
+                self.tray.notify(
+                    "Instant Explain Mode ON — selecting text opens explanations directly."
+                )
+        elif mode == "paused":
+            self._auto_float_enabled = False
+            self.popup.post_hide_float_button()
+            print(f"[tray] Selection mode: Paused (hotkey {self.config.hotkey} still active).")
+            if self.tray is not None and self.config.tray_notifications:
+                self.tray.notify(
+                    f"Auto-selection paused — highlight text and press {self.config.hotkey} anytime."
+                )
+        else:
+            return
+
+        self.config.auto_float_button = self._auto_float_enabled
+        self.config.instant_explain_mode = self._instant_explain_enabled
         if USER_CONFIG_FILE.exists():
             save_user_config(self.config)
 
@@ -318,18 +334,26 @@ class QuickMeaningApp:
         _ibeam_seen: bool,
         _is_double_click: bool,
     ) -> None:
+        if not self._auto_float_enabled:
+            return
         selected_text, skip_reason = capture_selected_text(self.config.excluded_processes)
-        if skip_reason or not selected_text:
+        if not self._auto_float_enabled or skip_reason or not selected_text:
             return
         if not is_meaningful_selection(selected_text):
             return
 
-        self.popup.post_show_float_button(selected_text, x, y)
+        if self._instant_explain_enabled:
+            self.popup.post_hide_float_button()
+            self._start_lookup(selected_text, x, y, eli10=False, bypass_cache=False)
+        else:
+            self.popup.post_show_float_button(selected_text, x, y)
 
     def _on_float_button_clicked(self, term: str, x: int, y: int) -> None:
         self._start_lookup(term, x, y, eli10=False, bypass_cache=False)
 
     def _on_hotkey_triggered(self) -> None:
+        if self.popup.post_dismiss_on_input():
+            return
         self.popup.post_hide_float_button()
         x, y = get_cursor_pos()
         selected_text, skip_reason = capture_selected_text(self.config.excluded_processes)

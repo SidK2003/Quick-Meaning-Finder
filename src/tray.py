@@ -28,11 +28,13 @@ def _format_bytes(size: int) -> str:
     return f"{value / 1024:.1f} GiB"
 
 
-
-def _create_tray_image(paused: bool = False) -> Image.Image:
+def _create_tray_image(
+    paused: bool = False, instant_explain: bool = False
+) -> Image.Image:
     """
     Draw a crisp 64x64 rounded badge icon in memory using Pillow.
-    Blue = active, muted slate = paused. No external `.ico` file required.
+    Blue = active, muted slate = paused, gold badge dot = Instant Explain Mode.
+    No external `.ico` file required.
     """
     size = 64
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
@@ -45,6 +47,10 @@ def _create_tray_image(paused: bool = False) -> Image.Image:
     ring_box = (16, 14, 44, 42)
     draw.ellipse(ring_box, outline=(255, 255, 255, 255), width=5)
     draw.line((39, 37, 50, 48), fill=(255, 255, 255, 255), width=6)
+
+    if instant_explain and not paused:
+        draw.ellipse((44, 8, 56, 20), fill=(251, 191, 36, 255))
+
     return img
 
 
@@ -54,7 +60,9 @@ class TrayController:
     def __init__(
         self,
         is_auto_float_enabled: Callable[[], bool],
-        on_toggle_auto_float: Callable[[], None],
+        on_select_float_button: Callable[[], None],
+        on_select_instant_explain: Callable[[], None],
+        on_select_paused: Callable[[], None],
         is_gpu_mode: Callable[[], bool],
         on_toggle_gpu_mode: Callable[[], None],
         is_model_loaded: Callable[[], bool],
@@ -67,9 +75,12 @@ class TrayController:
         can_use_gpu: Callable[[], bool] | None = None,
         is_autostart_enabled: Callable[[], bool] | None = None,
         on_toggle_autostart: Callable[[], None] | None = None,
+        is_instant_explain_enabled: Callable[[], bool] | None = None,
     ) -> None:
         self._is_auto_float_enabled = is_auto_float_enabled
-        self._on_toggle_auto_float = on_toggle_auto_float
+        self._on_select_float_button = on_select_float_button
+        self._on_select_instant_explain = on_select_instant_explain
+        self._on_select_paused = on_select_paused
         self._is_gpu_mode = is_gpu_mode
         self._on_toggle_gpu_mode = on_toggle_gpu_mode
         self._is_model_loaded = is_model_loaded
@@ -82,6 +93,7 @@ class TrayController:
         self._can_use_gpu = can_use_gpu or (lambda: True)
         self._is_autostart_enabled = is_autostart_enabled or (lambda: False)
         self._on_toggle_autostart = on_toggle_autostart
+        self._is_instant_explain_enabled = is_instant_explain_enabled or (lambda: False)
 
         self._icon: pystray.Icon | None = None
         self._ready_event = threading.Event()
@@ -94,20 +106,32 @@ class TrayController:
 
         menu = pystray.Menu(
             pystray.MenuItem(
-                lambda _item: (
-                    "Quick Meaning Finder — Active"
-                    if self._is_auto_float_enabled()
-                    else "Quick Meaning Finder — Auto-Button Paused"
-                ),
+                self._status_header_label,
                 None,
                 enabled=False,
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(
-                "Auto Floating Button",
-                self._handle_toggle_auto_float,
-                checked=lambda _item: self._is_auto_float_enabled(),
+                'Show "Explain" Button on Select',
+                self._handle_select_float_button,
+                checked=lambda _item: self._is_auto_float_enabled()
+                and not self._is_instant_explain_enabled(),
+                radio=True,
             ),
+            pystray.MenuItem(
+                'Instant Explain Mode (Skips "Explain" Button)',
+                self._handle_select_instant_explain,
+                checked=lambda _item: self._is_auto_float_enabled()
+                and self._is_instant_explain_enabled(),
+                radio=True,
+            ),
+            pystray.MenuItem(
+                "Hotkey only opens the explain window",
+                self._handle_select_paused,
+                checked=lambda _item: not self._is_auto_float_enabled(),
+                radio=True,
+            ),
+            pystray.Menu.SEPARATOR,
             pystray.MenuItem(
                 lambda _item: (
                     "Use Eco-GPU (NVIDIA VRAM)"
@@ -150,9 +174,10 @@ class TrayController:
         self._ready_event.clear()
         self._stopped_event.clear()
         paused = not self._is_auto_float_enabled()
+        instant = self._is_auto_float_enabled() and self._is_instant_explain_enabled()
         self._icon = pystray.Icon(
             name="QuickMeaningFinder",
-            icon=_create_tray_image(paused=paused),
+            icon=_create_tray_image(paused=paused, instant_explain=instant),
             title="Quick Meaning Finder",
             menu=menu,
         )
@@ -165,6 +190,7 @@ class TrayController:
 
     def notify(self, message: str, title: str = "Quick Meaning Finder") -> None:
         """Show a non-blocking Windows tray toast notification safely."""
+
         def _send() -> None:
             if not self._ready_event.wait(timeout=5.0):
                 return
@@ -186,10 +212,20 @@ class TrayController:
             return
         try:
             paused = not self._is_auto_float_enabled()
-            self._icon.icon = _create_tray_image(paused=paused)
+            instant = (
+                self._is_auto_float_enabled() and self._is_instant_explain_enabled()
+            )
+            self._icon.icon = _create_tray_image(paused=paused, instant_explain=instant)
             self._icon.update_menu()
         except Exception:
             pass
+
+    def _status_header_label(self, _item) -> str:
+        if not self._is_auto_float_enabled():
+            return "Quick Meaning Finder — Paused (Hotkey Only)"
+        if self._is_instant_explain_enabled():
+            return "Quick Meaning Finder — Instant Explain ON"
+        return "Quick Meaning Finder — Floating Button Active"
 
     def stop(self) -> None:
         """Remove the tray icon cleanly on shutdown."""
@@ -202,8 +238,16 @@ class TrayController:
                 pass
             self._icon = None
 
-    def _handle_toggle_auto_float(self, _icon, _item) -> None:
-        self._on_toggle_auto_float()
+    def _handle_select_float_button(self, _icon, _item) -> None:
+        self._on_select_float_button()
+        self.refresh()
+
+    def _handle_select_instant_explain(self, _icon, _item) -> None:
+        self._on_select_instant_explain()
+        self.refresh()
+
+    def _handle_select_paused(self, _icon, _item) -> None:
+        self._on_select_paused()
         self.refresh()
 
     def _handle_toggle_gpu(self, _icon, _item) -> None:

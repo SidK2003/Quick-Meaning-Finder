@@ -55,6 +55,7 @@ class AppConfig:
 
     hotkey: str = "Ctrl+Shift+Space"
     auto_float_button: bool = True
+    instant_explain_mode: bool = False
     float_button_timeout_ms: int = 3500
     require_ibeam_cursor: bool = True
     cache_enabled: bool = True
@@ -104,6 +105,12 @@ def _to_portable_path(path: Path) -> str:
         return str(path)
 
 
+def _rename_instant_mode_setting(settings: dict) -> None:
+    legacy_key = "instant_lookup_mode"
+    if legacy_key in settings:
+        settings.setdefault("instant_explain_mode", settings.pop(legacy_key))
+
+
 def load_config(defaults: dict | None = None) -> AppConfig:
     """
     Build an AppConfig using this order of priority (later wins):
@@ -122,7 +129,9 @@ def load_config(defaults: dict | None = None) -> AppConfig:
 
     if USER_CONFIG_FILE.exists():
         with open(USER_CONFIG_FILE, "r", encoding="utf-8") as f:
-            merged_data.update(json.load(f))
+            saved = json.load(f)
+        _rename_instant_mode_setting(saved)
+        merged_data.update(saved)
 
     if "server_exe" in merged_data:
         cfg.server_exe = _resolve_project_path(str(merged_data["server_exe"]))
@@ -142,6 +151,8 @@ def load_config(defaults: dict | None = None) -> AppConfig:
         cfg.hotkey = str(merged_data["hotkey"])
     if "auto_float_button" in merged_data:
         cfg.auto_float_button = bool(merged_data["auto_float_button"])
+    if "instant_explain_mode" in merged_data:
+        cfg.instant_explain_mode = bool(merged_data["instant_explain_mode"])
     if "float_button_timeout_ms" in merged_data:
         cfg.float_button_timeout_ms = max(500, int(merged_data["float_button_timeout_ms"]))
     if "require_ibeam_cursor" in merged_data:
@@ -176,6 +187,7 @@ def save_user_config(cfg: AppConfig) -> Path:
         "idle_unload_seconds": cfg.idle_unload_seconds,
         "hotkey": cfg.hotkey,
         "auto_float_button": cfg.auto_float_button,
+        "instant_explain_mode": cfg.instant_explain_mode,
         "float_button_timeout_ms": cfg.float_button_timeout_ms,
         "require_ibeam_cursor": cfg.require_ibeam_cursor,
         "cache_enabled": cfg.cache_enabled,
@@ -193,6 +205,7 @@ def update_user_config(changes: dict) -> Path:
     USER_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
     saved = json.loads(USER_CONFIG_FILE.read_text(encoding="utf-8")) if USER_CONFIG_FILE.exists() else {}
     saved.update(changes)
+    _rename_instant_mode_setting(saved)
     with tempfile.NamedTemporaryFile(dir=USER_CONFIG_FILE.parent, delete=False) as temp:
         path = Path(temp.name)
     try:

@@ -6,9 +6,9 @@ Guides the user through:
 2. Downloading `llama-server` (CUDA or CPU) + the local `.gguf` model strictly
    into `runtime/` and `models/` inside this project folder if missing.
 3. Automatic NVIDIA GPU detection with a clear GPU vs CPU mode summary.
-4. Saved preferences (Windows Auto-Start, Auto Floating Button) +
+4. Saved preferences (Windows Auto-Start, Auto Floating Button, Instant Explain Mode) +
    letting the user know settings can be toggled anytime from the tray icon.
-5. Launching the app silently into the system tray and closing the terminal.
+5. Launching the app silently into the system tray.
 """
 
 import argparse
@@ -18,7 +18,6 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import time
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -153,17 +152,33 @@ def run_onboarding(no_launch: bool = False) -> int:
         enable_autostart = is_autostart_enabled(PROJECT_ROOT)
     print()
 
-    enable_float = _ask_yes_no(
-        "2) Show the floating 'Explain' button automatically when you select text?\n"
-        "   (You can toggle this anytime from the system tray icon)",
-        default=cfg.auto_float_button,
+    enable_instant = _ask_yes_no(
+        "2) Enable Instant Explain Mode? (Skips the 'Explain' button and pops up\n"
+        "   explanations directly whenever you select text — toggleable in tray)",
+        default=cfg.instant_explain_mode,
     )
+    cfg.instant_explain_mode = enable_instant
+    print(f"   -> Instant Explain Mode: {'ON (direct popup)' if enable_instant else 'OFF (floating Explain button)'}")
+    print()
+
+    if enable_instant:
+        enable_float = True
+    else:
+        enable_float = _ask_yes_no(
+            "3) Show the floating 'Explain' button automatically when you select text?\n"
+            "   (You can toggle this anytime from the system tray icon)",
+            default=cfg.auto_float_button,
+        )
     cfg.auto_float_button = enable_float
-    print(f"   -> Auto Floating Button: {'ON' if enable_float else 'PAUSED (use Ctrl+Shift+Space)'}")
+    if not enable_instant:
+        print(f"   -> Auto Floating Button: {'ON' if enable_float else 'PAUSED (use Ctrl+Shift+Space)'}")
 
     # Persist config + onboarding marker strictly inside data/
     if USER_CONFIG_FILE.exists():
-        update_user_config({"auto_float_button": enable_float})
+        update_user_config({
+            "auto_float_button": enable_float,
+            "instant_explain_mode": enable_instant,
+        })
     else:
         save_user_config(cfg)
     ONBOARDED_MARKER.parent.mkdir(parents=True, exist_ok=True)
@@ -194,7 +209,6 @@ def run_onboarding(no_launch: bool = False) -> int:
         print()
         print("All set! Look for the blue magnifying-glass icon in your Windows system tray.")
         print("Use end.bat anytime to stop the app completely.")
-        time.sleep(1.5)
 
     return 0
 

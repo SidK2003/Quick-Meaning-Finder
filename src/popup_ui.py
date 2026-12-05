@@ -183,7 +183,6 @@ class MeaningPopupManager:
         self._is_pinned = False
         self._is_streaming = False
         self._opened_at_ms = 0
-        self._drag_offset = (0, 0)
 
     def run_mainloop(self) -> None:
         """Start processing queued UI events and enter tkinter's main loop."""
@@ -240,6 +239,14 @@ class MeaningPopupManager:
         """Hide the floating quick-search button if it is visible."""
         self._ui_queue.put(("hide_float",))
 
+    def post_dismiss_on_input(self, click_point: tuple[int, int] | None = None) -> bool:
+        """Queue input for the open card, with a point for clicks over our windows."""
+        popup = self._popup
+        if popup is None:
+            return False
+        self._ui_queue.put(("dismiss_on_input", popup, click_point))
+        return True
+
     # -----------------------------------------------------------------------
     # Main-thread queue dispatcher
     # -----------------------------------------------------------------------
@@ -262,12 +269,17 @@ class MeaningPopupManager:
                 elif kind == "hide_float":
                     self._hide_float_button()
 
+                elif kind == "dismiss_on_input":
+                    _, popup, click_point = event
+                    if popup is self._popup:
+                        self._dismiss_on_input(click_point)
+
                 elif kind == "open_card":
                     _, req_id, term, x, y, status = event
                     self._hide_float_button()
                     self._open_card(req_id, term, x, y, status)
 
-                elif kind == "switch_request":
+                elif kind == "switch_request" and self._popup is not None:
                     _, req_id, status, prefix_note = event
                     self._current_request_id = req_id
                     self._current_answer = ""
@@ -366,7 +378,7 @@ class MeaningPopupManager:
         card = tk.Frame(win, bg=BG_CARD)
         card.pack(fill="both", expand=True, padx=1, pady=1)
 
-        # --- Header (draggable) ---
+        # --- Header ---
         header = tk.Frame(card, bg=BG_HEADER, height=34)
         header.pack(fill="x")
         header.pack_propagate(False)
@@ -411,11 +423,6 @@ class MeaningPopupManager:
             cursor="hand2",
         )
         self._pin_btn.pack(side="right", padx=4, pady=5)
-
-        # Allow dragging the popup by clicking & dragging the header or title
-        for drag_widget in (header, self._term_label):
-            drag_widget.bind("<ButtonPress-1>", self._start_drag)
-            drag_widget.bind("<B1-Motion>", self._on_drag)
 
         # --- Body (auto-sizing explanation text) ---
         body_frame = tk.Frame(card, bg=BG_CARD)
@@ -500,7 +507,7 @@ class MeaningPopupManager:
 
         self._status_label = tk.Label(
             footer,
-            text="Esc to close",
+            text="Any key closes",
             bg=BG_CARD,
             fg=TEXT_MUTED,
             font=("Segoe UI", 8),
@@ -508,8 +515,7 @@ class MeaningPopupManager:
         )
         self._status_label.pack(side="right", fill="x", expand=True)
 
-        # Keyboard & outside-click dismissal
-        win.bind("<Escape>", lambda _e: self.close_popup())
+        win.bind("<KeyPress>", self._on_popup_key)
         win.bind("<FocusOut>", self._on_focus_out)
 
         self._popup = win
@@ -593,7 +599,7 @@ class MeaningPopupManager:
                 self._status_label.config(text="Unknown term")
         else:
             if self._status_label:
-                self._status_label.config(text="Esc to close")
+                self._status_label.config(text="Any key closes")
         self._set_streaming(False)
 
     def _show_cached_body(self, answer: str, status: str, prefix_note: str) -> None:
@@ -646,19 +652,21 @@ class MeaningPopupManager:
             return
         self.root.clipboard_clear()
         self.root.clipboard_append(text_to_copy)
-        if self._copy_btn:
-            self._copy_btn.config(text="Copied!")
-            self.root.after(1400, lambda: self._copy_btn.config(text="Copy") if self._copy_btn else None)
+        button = self._copy_btn
+        if button is not None:
+            button.config(text="Copied!")
+            self.root.after(1400, lambda: button.config(text="Copy") if button.winfo_exists() else None)
 
-    def _start_drag(self, event: tk.Event) -> None:
-        if self._popup:
-            self._drag_offset = (event.x_root - self._popup.winfo_x(), event.y_root - self._popup.winfo_y())
+    def _dismiss_on_input(self, click_point: tuple[int, int] | None) -> None:
+        if click_point is not None:
+            widget = self.root.winfo_containing(*click_point)
+            if widget is not None and widget.winfo_toplevel() is self._popup:
+                return
+        self.close_popup()
 
-    def _on_drag(self, event: tk.Event) -> None:
-        if self._popup:
-            new_x = event.x_root - self._drag_offset[0]
-            new_y = event.y_root - self._drag_offset[1]
-            self._popup.geometry(f"+{new_x}+{new_y}")
+    def _on_popup_key(self, _event: tk.Event) -> str:
+        self.close_popup()
+        return "break"
 
     def _on_focus_out(self, _event: tk.Event) -> None:
         if self._is_pinned or not self._popup:
@@ -672,16 +680,19 @@ class MeaningPopupManager:
             self.close_popup()
 
     def close_popup(self) -> None:
-        self._on_close_request()
-        self._destroy_popup()
+        if self._popup is not None:
+            self._on_close_request()
+            self._destroy_popup()
 
     def _destroy_popup(self) -> None:
-        if self._popup is not None:
-            try:
-                self._popup.destroy()
-            except Exception:
-                pass
+        popup = self._popup
+        if popup is not None:
             self._popup = None
+            self._current_request_id = 0
+            try:
+                popup.destroy()
+            except tk.TclError:
+                pass
 
     # -----------------------------------------------------------------------
     # Phase 2: Floating Quick-Search Pill (main thread only)

@@ -71,4 +71,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
+echo.
+echo Setup complete. Press any key to continue . . .
+pause >nul
 exit /b 0

@@ -35,7 +35,11 @@ WM_QUIT = 0x0012
 WM_LBUTTONDOWN = 0x0201
 WM_LBUTTONUP = 0x0202
 WM_RBUTTONDOWN = 0x0204
+WM_MBUTTONDOWN = 0x0207
 WM_MOUSEWHEEL = 0x020A
+WM_XBUTTONDOWN = 0x020B
+MOUSE_BUTTON_DOWN = (WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_XBUTTONDOWN)
+TRACKED_MOUSE_MESSAGES = (*MOUSE_BUTTON_DOWN, WM_LBUTTONUP, WM_MOUSEWHEEL)
 
 VK_SHIFT = 0x10
 VK_CONTROL = 0x11
@@ -99,16 +103,23 @@ class MouseSelectionMonitor:
         self,
         on_selection_candidate: Callable[[int, int, bool, bool], None],
         on_dismiss: Callable[[], None],
+        on_button_down: Callable[[tuple[int, int] | None], bool],
+        is_selection_enabled: Callable[[], bool],
         require_ibeam: bool = True,
     ) -> None:
         """
         Args:
             on_selection_candidate: Callback `(x, y, ibeam_seen, is_double_click)`.
             on_dismiss: Callback invoked when user clicks outside or scrolls.
+            on_button_down: Dispatch a popup click, with coordinates for our own windows.
+                Returns whether a card was open. Called directly on the hook thread.
+            is_selection_enabled: Whether mouse gestures should trigger text capture.
             require_ibeam: Only emit candidates when cursor was `IDC_IBEAM`.
         """
         self._on_selection_candidate = on_selection_candidate
         self._on_dismiss = on_dismiss
+        self._on_button_down = on_button_down
+        self._is_selection_enabled = is_selection_enabled
         self.require_ibeam = require_ibeam
         self._own_pid = os.getpid()
 
@@ -127,7 +138,6 @@ class MouseSelectionMonitor:
         # Mouse gesture tracking state (accessed only on the hook thread)
         self._down_pos: tuple[int, int] | None = None
         self._down_ibeam = False
-        self._down_in_own_app = False
         self._last_click_time = 0.0
         self._last_click_pos: tuple[int, int] | None = None
 
@@ -198,24 +208,27 @@ class MouseSelectionMonitor:
         Low-level mouse hook callback.
         IMPORTANT: Must return immediately (< 1 ms) to avoid cursor lag!
         """
-        if n_code >= 0:
+        if n_code >= 0 and w_param in TRACKED_MOUSE_MESSAGES:
             info = ctypes.cast(l_param, ctypes.POINTER(MSLLHOOKSTRUCT)).contents
             x, y = info.pt.x, info.pt.y
 
-            if w_param == WM_LBUTTONDOWN:
+            if w_param in MOUSE_BUTTON_DOWN:
                 in_own = _is_point_in_own_process(info.pt, self._own_pid)
-                self._down_in_own_app = in_own
+                card_open = self._on_button_down((x, y) if in_own else None)
                 if not in_own:
-                    # Clicking outside our floating button hides any stale button
                     self._event_queue.put(("dismiss",))
-                    self._down_pos = (x, y)
-                    self._down_ibeam = is_cursor_ibeam()
-                else:
+                if w_param == WM_LBUTTONDOWN:
                     self._down_pos = None
                     self._down_ibeam = False
+                    if card_open or in_own:
+                        # Closing or using a card should not start another selection.
+                        self._last_click_pos = None
+                    elif self._is_selection_enabled():
+                        self._down_pos = (x, y)
+                        self._down_ibeam = is_cursor_ibeam()
 
             elif w_param == WM_LBUTTONUP:
-                if not self._down_in_own_app and self._down_pos is not None:
+                if self._down_pos is not None and self._is_selection_enabled():
                     dx = x - self._down_pos[0]
                     dy = y - self._down_pos[1]
                     drag_dist = math.hypot(dx, dy)
@@ -254,9 +267,8 @@ class MouseSelectionMonitor:
                         self._last_click_pos = None
 
                 self._down_pos = None
-                self._down_in_own_app = False
 
-            elif w_param in (WM_RBUTTONDOWN, WM_MOUSEWHEEL):
+            elif w_param == WM_MOUSEWHEEL:
                 if not _is_point_in_own_process(info.pt, self._own_pid):
                     self._event_queue.put(("dismiss",))
 
