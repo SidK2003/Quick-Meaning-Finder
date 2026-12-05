@@ -158,20 +158,31 @@ def run_onboarding(no_launch: bool = False) -> int:
         default=cfg.instant_explain_mode,
     )
     cfg.instant_explain_mode = enable_instant
-    print(f"   -> Instant Explain Mode: {'ON (direct popup)' if enable_instant else 'OFF (floating Explain button)'}")
-    print()
 
     if enable_instant:
         enable_float = True
+        print("   -> Instant Explain Mode: ON (direct popup)")
+        print("   -> How to use: Select any text with your cursor, and the explanation will appear automatically.")
     else:
+        print("   -> Instant Explain Mode: OFF")
+        print()
         enable_float = _ask_yes_no(
             "3) Show the floating 'Explain' button automatically when you select text?\n"
             "   (You can toggle this anytime from the system tray icon)",
             default=cfg.auto_float_button,
         )
+        if enable_float:
+            print("   -> Auto Floating Button: ON")
+            print("   -> How to use: Select any text with your cursor and click the 'Explain' button that pops up.")
+        else:
+            hotkey_hint = (
+                f"default: {cfg.hotkey}"
+                if cfg.hotkey.strip().lower() == "ctrl+shift+space"
+                else f"current: {cfg.hotkey}"
+            )
+            print("   -> Auto Floating Button: PAUSED (hotkey only)")
+            print(f"   -> How to use: Select any text with your cursor and press the hotkey ({hotkey_hint}).")
     cfg.auto_float_button = enable_float
-    if not enable_instant:
-        print(f"   -> Auto Floating Button: {'ON' if enable_float else 'PAUSED (use Ctrl+Shift+Space)'}")
 
     # Persist config + onboarding marker strictly inside data/
     if USER_CONFIG_FILE.exists():
