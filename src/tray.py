@@ -144,7 +144,7 @@ class TrayController:
             ),
             pystray.MenuItem(
                 lambda _item: (
-                    "Unload Model from VRAM Now"
+                    "Unload Model from RAM/VRAM Now"
                     if self._is_model_loaded()
                     else "Model Unloaded (0 MB VRAM)"
                 ),

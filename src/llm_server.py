@@ -11,6 +11,7 @@ Key responsibilities:
 
 from contextlib import contextmanager
 import http.client
+import os
 import subprocess
 import sys
 import threading
@@ -157,7 +158,7 @@ class LlamaServerManager:
         self.unload(reason="app shutdown")
 
     def _spawn_process_locked(self) -> None:
-        """Launch llama-server.exe invisibly using configured Eco-GPU flags."""
+        """Launch llama-server.exe invisibly in the configured compute mode."""
         if not self.config.server_exe.exists():
             raise FileNotFoundError(
                 f"llama-server.exe not found at {self.config.server_exe}. "
@@ -188,6 +189,11 @@ class LlamaServerManager:
             "--reasoning", "on" if self.config.enable_thinking else "off",
             "--reasoning-budget", "-1" if self.config.enable_thinking else "0",
         ]
+        env = None
+        if self.config.gpu_layers == 0:
+            # Zero GPU layers alone still allows CUDA initialization and compute.
+            cmd.extend(["--device", "none"])
+            env = {**os.environ, "CUDA_VISIBLE_DEVICES": "-1"}
 
         # CREATE_NO_WINDOW prevents a black console window from flashing on Windows
         creation_flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
@@ -202,6 +208,7 @@ class LlamaServerManager:
             stdout=self._log_file,
             stderr=subprocess.STDOUT,
             creationflags=creation_flags,
+            env=env,
         )
 
     def _terminate_process_locked(self) -> None:
