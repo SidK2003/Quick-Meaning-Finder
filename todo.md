@@ -23,6 +23,7 @@
 - [x] **Packaging & First-Run Onboarding — One-Click `start.bat` & `end.bat` + Windows Auto-Start** *(User Request)*
   - Added `start.bat` (`scripts/launch_app.py`, `scripts/onboarding.py`) so cloning the repo and clicking `start.bat` runs an interactive first-time terminal walkthrough, sets up `.venv`/runtime/model strictly inside the project folder, then launches silently in the system tray. The setup window waits for a keypress when setup completes.
   - Added automatic NVIDIA GPU detection (`src/gpu_check.py`) with CPU fallback (both at download time in `scripts/download_llm.py` and at runtime in `src/main.py`) plus clear Windows tray toast notifications (`src/tray.py`) for startup mode and idle VRAM unload.
+  - Setup offers Qwen3.5 2B and 4B in Q4_K_M, saves the selected model, and reuses it on the CPU when CUDA acceleration is unavailable.
   - Added `end.bat` (`scripts/stop_app.py` + `ShutdownSignal`) to cleanly and completely stop the tray app and project-local `llama-server.exe`.
   - Added Windows Auto-Start (`src/autostart.py`, `HKCU\...\Run`, also toggleable from the system tray) so the lightweight tray listener starts on boot without loading the AI model.
 
@@ -33,18 +34,16 @@
 - [x] **Dismiss the Explainer with Mouse or Keyboard**
   - Close the explainer when the user presses a key or clicks any mouse button outside the card.
 
+- [x] **Resource Usage Breakdown (RAM & VRAM)**
+  - Measured the tray app at about 73 MiB RAM while idle and 80 MiB with the explainer open. Simulating a PC without an NVIDIA GPU or driver reduced idle usage to about 48 MiB.
+  - Benchmarked Qwen3.5 2B and 4B in Eco-GPU and CPU-only modes. Both used zero dedicated VRAM in CPU-only mode. After unloading, the model server exited and only the tray app remained. See [Memory Usage](README.md#memory-usage) for the benchmark figures.
+
 ---
 
 ## Upcoming Phases & Requested Features
 
 - [ ] **Later Feature — Follow-Up Chat Inside the Popup Card** *(User Request)*
   - Add an input box / follow-up bar inside the explanation card so you can ask follow-up questions about the highlighted word or phrase (multi-turn conversation context within the current popup session).
-
-- [ ] **Later Analysis — Resource Usage Breakdown (VRAM & RAM)** *(User Request)*
-  - Measure and document exact memory footprint across states:
-    1. Python app idle memory (before model loads / after idle unload).
-    2. `llama-server.exe` system RAM + RTX 4070 Super VRAM while model is loaded (`Qwen3.5-2B-Q4_K_M`).
-    3. Exact RAM & VRAM freed after `IDLE_UNLOAD_SECONDS` triggers.
 
 - [ ] **Phase 4 — Optional Wikipedia Fallback**
   - Add a **"Search Wikipedia"** button inside the popup (especially useful when the local model outputs `"Unknown term"` for obscure proper nouns).

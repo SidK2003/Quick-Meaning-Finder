@@ -40,13 +40,14 @@ Powered by a **100% local LLM** (`llama-server`), it runs privately on your own 
 2. **Double-click `start.bat`** (or run `.\start.bat` from terminal):
    On your first launch, a short terminal walkthrough opens to:
    - Create an isolated Python `.venv` and install lightweight dependencies strictly inside this folder (`scripts/setup.ps1`).
-   - Automatically detect whether you have an NVIDIA GPU (downloads the CUDA `llama-server` build) or CPU-only PC (downloads the smaller CPU build), plus the `Qwen3.5-2B-Q4_K_M.gguf` model (`scripts/download_llm.py`).
+   - Detect whether a compatible NVIDIA GPU is available and install the CUDA or CPU build of `llama-server` when needed.
+   - Let you choose **Qwen3.5 2B Q4_K_M** (default, about 1.28 GB) or **Qwen3.5 4B Q4_K_M** (about 2.74 GB) and download the selected model if needed. When CUDA acceleration is unavailable, the app runs the selected model on the CPU.
    - Let you toggle **Windows Auto-Start** (`Yes` / `No`), **Instant Explain Mode** (`On` / `Off`), and **Auto Floating Button** (`On` / `Off`), then launch quietly into your system tray.
 
    Setup checks the configured model file. If an existing Python environment cannot run, setup saves it under `.cache/venv-backup-*` before creating a replacement.
    When setup finishes, press Enter or any other key to dismiss the setup prompt.
 
-   *(Optional)* Run `.\start.bat` again to change Windows auto-start and the floating button. Press Enter to keep a saved choice. The wizard applies the settings by restarting the tray app if it is running. To manually run setup or re-download models via PowerShell:
+   *(Optional)* Run `.\start.bat` again to change the model or review your other settings. Press Enter to keep a saved choice. The wizard applies the settings by restarting the tray app if it is running. To manually run setup or re-download models via PowerShell:
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
    .\.venv\Scripts\python.exe .\scripts\download_llm.py
@@ -77,9 +78,16 @@ Powered by a **100% local LLM** (`llama-server`), it runs privately on your own 
 
 ---
 
+## Memory Usage
+
+On a Windows PC with an RTX 4070 SUPER and a 2,048-token context, the tray app used about **73 MiB of RAM at idle** and **80 MiB with the explainer open**. Unticking Eco-GPU had little effect on the tray app itself. Simulating a PC without an NVIDIA GPU or driver lowered its idle RAM to about **48 MiB**.
+
+During a short explanation, the separate model server used roughly **1.81 GiB RAM and 1.47 GiB VRAM** for 2B, or **3.24 GiB RAM and 2.93 GiB VRAM** for 4B in Eco-GPU mode. In CPU-only mode it used **2.05 GiB RAM** for 2B or **4.34 GiB RAM** for 4B, with **zero dedicated VRAM** for either model.
+
 ## Configuration
 
 On first run, a local `data/config.json` file is created (based on `config.example.json`). You can customize:
+- `model_path`: Local GGUF model selected during setup (default: `models/Qwen3.5-2B-Q4_K_M.gguf`)
 - `hotkey`: Global trigger shortcut (default: `"Ctrl+Shift+Space"`)
 - `idle_unload_seconds`: Seconds of inactivity before freeing GPU VRAM (default: `180`)
 - `gpu_layers`: Number of model layers offloaded to GPU (`99` for full GPU, `0` for CPU mode)
