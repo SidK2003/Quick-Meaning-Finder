@@ -2,8 +2,9 @@
 
 Quick Meaning Finder is a Windows tray app that explains selected text in a popup. It uses a local `llama-server` and saves explanations in `data/cache.db` for repeat lookups.
 
-Find meaning of a word, a phrase or a sentence in one click without breaking your flow.
-It's also designed to be lightweight. The model gets unloaded automatically after 180s (default time) and get's loaded again once it's needed. 
+Find meaning of a word, a phrase or a sentence in one click without breaking your flow or changing your screen.
+
+After setup, the app explains selected text offline using a local language model. By default, it shuts down the model server after 180 seconds without a request, freeing your RAM/VRAM. The server starts again when you request another explanation. Even if you allow the app to run at startup, it uses about 50 MiB of RAM while idle with the model unloaded, based on one test. 
 
 ## Setup
 
