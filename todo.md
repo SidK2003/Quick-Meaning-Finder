@@ -25,9 +25,14 @@
   - Single-instance lock + editable `data/config.json` / exclusion list shortcut.
 
 - [ ] **Later Packaging — One-Click `start.bat` & `end.bat` + Windows Auto-Start** *(User Request)*
-  - Add `start.bat` so cloning the repo and clicking `start.bat` launches the app cleanly in the background (no terminal clutter).
-  - Add `end.bat` so clicking `end.bat` cleanly stops the running app and `llama-server.exe`.
-  - Add Windows Auto-Start support so the program launches automatically when Windows boots.
+  - Add `start.bat` so cloning the repo and clicking `start.bat` sets up/launches the app cleanly in the background (no persistent terminal clutter).
+  - Add clear first-run & runtime user notifications (Windows tray toast / brief startup status):
+    - e.g., `"Setting up local environment / downloading model..."` on first launch when `.venv`, `llama-server.exe`, or `.gguf` is missing.
+    - Automatic GPU check with clear fallback notice: e.g., `"No compatible NVIDIA GPU found — running in CPU mode"` vs `"Running on GPU (auto-unloads after 180s idle to free VRAM)"`.
+    - Status notification when the model unloads due to idle timeout or is ready in the system tray.
+  - Add `end.bat` so clicking `end.bat` cleanly and completely stops the running app and `llama-server.exe`.
+  - Add Windows Auto-Start support so the program launches automatically when Windows boots. (Model doesn't get loaded just the program starts)
+  - Even on a user's PC everything should be downloaded (models, cache, libraries) in the root directory of the project only, just like how it's for me.
 
 - [ ] **Later Feature — Follow-Up Chat Inside the Popup Card** *(User Request)*
   - Add an input box / follow-up bar inside the explanation card so you can ask follow-up questions about the highlighted word or phrase (multi-turn conversation context within the current popup session).
@@ -40,3 +45,21 @@
 
 - [ ] **Phase 4 — Optional Wikipedia Fallback**
   - Add a **"Search Wikipedia"** button inside the popup (especially useful when the local model outputs `"Unknown term"` for obscure proper nouns).
+
+- [ ] **Later UI Polish — Copy Selected Term** *(User Request)*
+  - Add an option in the popup card to copy the selected term itself (e.g., a copy icon next to the term header or a **"Copy Term"** button), alongside the existing option to copy the definition.
+
+- [ ] **Later Feature — Instant Lookup Mode (Zero-Click Auto-Explain)** *(User Request)*
+  - Add an **Instant Lookup Mode** toggle to the system tray menu (magnifying-glass icon).
+  - When enabled, selecting any text skips the floating `"Explain"` button completely and pops up the explanation card directly and automatically.
+
+- [ ] **Later Feature — Voice Input (Whisper STT) for Follow-Up Chat** *(User Request)*
+  - Add local speech-to-text support (Whisper) so users can speak follow-up questions in the follow-up chat card.
+  - **Strict Lazy Loading:** Load and run the Whisper model and STT code only when the user clicks the microphone icon in the follow-up card, minimizing idle RAM/VRAM usage.
+
+- [ ] **Later Onboarding — Interactive First-Run Setup Wizard in `start.bat`** *(User Request)*
+  - When `start.bat` runs for the first time, open a terminal window that briefly introduces the app and shows live status updates for what is happening (e.g., environment setup, `"Model is downloading..."`).
+  - Provide simple one-time setup prompts in the terminal so the user can configure:
+    - **Windows Auto-Start** on boot (`Yes` / `No`).
+    - **Instant Lookup Mode** (`On` / `Off`), informing the user that this setting can also be toggled anytime from the system tray icon.
+  - Once setup finishes and the app launches into the system tray, close the setup terminal cleanly.
