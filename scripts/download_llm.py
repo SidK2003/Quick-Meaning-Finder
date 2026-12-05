@@ -44,7 +44,12 @@ MODEL_PRESETS = {
     "qwen3.5-2b": {
         "repo": "unsloth/Qwen3.5-2B-GGUF",
         "filename": "Qwen3.5-2B-Q4_K_M.gguf",
-        "description": "Best quality-to-size balance (~1.5 GB, ~1.8-2.2 GB VRAM active)",
+        "description": "Smaller model with lower memory use (~1.28 GB download)",
+    },
+    "qwen3.5-4b": {
+        "repo": "unsloth/Qwen3.5-4B-GGUF",
+        "filename": "Qwen3.5-4B-Q4_K_M.gguf",
+        "description": "Larger model with higher memory use (~2.74 GB download)",
     },
     "qwen3.5-0.8b": {
         "repo": "unsloth/Qwen3.5-0.8B-GGUF",

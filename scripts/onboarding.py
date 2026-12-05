@@ -3,9 +3,8 @@ onboarding.py — Interactive setup and preferences wizard run inside the termin
 
 Guides the user through:
 1. Brief intro explaining how Quick Meaning Finder works.
-2. Downloading `llama-server` (CUDA or CPU) + the local `.gguf` model strictly
-   into `runtime/` and `models/` inside this project folder if missing.
-3. Automatic NVIDIA GPU detection with a clear GPU vs CPU mode summary.
+2. Setting up `llama-server` (CUDA or CPU) in `runtime/` and showing the compute mode.
+3. Choosing a local model and downloading it to `models/` if needed.
 4. Saved preferences (Windows Auto-Start, Auto Floating Button, Instant Explain Mode) +
    letting the user know settings can be toggled anytime from the tray icon.
 5. Launching the app silently into the system tray.
@@ -32,6 +31,7 @@ from src.gpu_check import detect_nvidia_gpu, has_cuda_backend  # noqa: E402
 
 
 ONBOARDED_MARKER = DATA_DIR / ".onboarded"
+SETUP_MODEL_PRESETS = ("qwen3.5-2b", "qwen3.5-4b")
 
 
 def _ask_yes_no(question: str, default: bool) -> bool:
@@ -49,6 +49,26 @@ def _ask_yes_no(question: str, default: bool) -> bool:
         if raw in ("n", "no"):
             return False
         print("  Please enter 'y' (yes) or 'n' (no).")
+
+
+def _ask_model(current_path: Path) -> Path:
+    print("--- AI Model ---")
+    choices = {}
+    for number, key in enumerate(SETUP_MODEL_PRESETS, start=1):
+        preset = MODEL_PRESETS[key]
+        print(f"  {number}) {preset['filename']} - {preset['description']}")
+        choices[str(number)] = MODELS_DIR / preset["filename"]
+
+    while True:
+        try:
+            choice = input(f"Choose a model [1/2, Enter for {current_path.name}]: ").strip()
+        except EOFError:
+            return current_path
+        if not choice:
+            return current_path
+        if choice in choices:
+            return choices[choice]
+        print("  Please enter 1 or 2, or press Enter for the current model.")
 
 
 def _launch_background() -> None:
@@ -101,23 +121,12 @@ def run_onboarding(no_launch: bool = False) -> int:
         print("=" * 68)
         print()
 
-    # 1. Check / download llama-server & GGUF model inside project folder
+    # 1. Set up the runtime and show the compute mode.
     if not cfg.server_exe.is_file():
         download_llama_server(backend="auto")
         if not cfg.server_exe.is_file():
             raise FileNotFoundError(f"Check the configured server path: {cfg.server_exe}")
 
-    if not cfg.has_model():
-        preset = next((key for key, info in MODEL_PRESETS.items()
-                       if cfg.model_path == MODELS_DIR / info["filename"]), None)
-        if preset is None:
-            raise ValueError(f"Provide a GGUF model at {cfg.model_path} or update data/config.json.")
-        print(f"[Setup] Downloading {cfg.model_path.name}...")
-        download_model(preset, force=True)
-        if not cfg.has_model():
-            raise ValueError(f"Downloaded model has no GGUF header: {cfg.model_path}")
-
-    # 2. Automatic GPU check with clear fallback notice
     gpu = detect_nvidia_gpu()
     cuda_ready = has_cuda_backend(cfg.server_exe)
 
@@ -127,9 +136,24 @@ def run_onboarding(no_launch: bool = False) -> int:
         print(f"  [GPU] Compatible NVIDIA GPU found: {gpu.gpu_name}")
         print(f"  Compute mode: {'Eco-GPU' if cfg.gpu_layers > 0 else 'CPU'}")
     else:
-        print("  [CPU] Using CPU mode because GPU acceleration is unavailable.")
+        print("  [CPU] Your selected model will run on the CPU because GPU acceleration is unavailable.")
         if not USER_CONFIG_FILE.exists():
             cfg.gpu_layers = 0
+
+    # 2. Select and validate the model before saving the new path.
+    print()
+    previous_model = cfg.model_path
+    cfg.model_path = _ask_model(previous_model)
+    if not cfg.has_model():
+        preset = next((key for key, info in MODEL_PRESETS.items()
+                       if cfg.model_path == MODELS_DIR / info["filename"]), None)
+        if preset is None:
+            raise ValueError(f"Provide a GGUF model at {cfg.model_path} or update data/config.json.")
+        print(f"[Setup] Downloading {cfg.model_path.name}...")
+        download_model(preset, force=True)
+        if not cfg.has_model():
+            raise ValueError(f"Downloaded model has no GGUF header: {cfg.model_path}")
+    print(f"   -> AI model: {cfg.model_path.name}")
 
     # 3. Review saved preferences
     print()
@@ -186,10 +210,13 @@ def run_onboarding(no_launch: bool = False) -> int:
 
     # Persist config + onboarding marker strictly inside data/
     if USER_CONFIG_FILE.exists():
-        update_user_config({
+        changes = {
             "auto_float_button": enable_float,
             "instant_explain_mode": enable_instant,
-        })
+        }
+        if cfg.model_path != previous_model:
+            changes["model_path"] = cfg.model_path.relative_to(PROJECT_ROOT).as_posix()
+        update_user_config(changes)
     else:
         save_user_config(cfg)
     ONBOARDED_MARKER.parent.mkdir(parents=True, exist_ok=True)
