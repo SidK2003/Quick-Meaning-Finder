@@ -126,7 +126,7 @@ class TrayController:
                 radio=True,
             ),
             pystray.MenuItem(
-                "Hotkey only opens the explain window",
+                "Only hotkey opens the explain window",
                 self._handle_select_paused,
                 checked=lambda _item: not self._is_auto_float_enabled(),
                 radio=True,
