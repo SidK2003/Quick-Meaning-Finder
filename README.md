@@ -16,7 +16,8 @@ Powered by a **100% local LLM** (`llama-server`), it runs privately on your own 
 - **Eco-GPU & Idle Auto-Unload:** Streams fast responses on your NVIDIA GPU and automatically frees VRAM after `180s` of inactivity (customizable), so it never slows down your games or creative apps.
 - **Sub-5 ms Repeat Lookups:** A local SQLite cache stores previous definitions for near-instant repeat lookups without even waking the model.
 - **Smart & Unobtrusive:** Automatically stays out of your way in fullscreen games, terminals, and password managers (fully customizable via an exclusion list).
-- **System Tray Controls:** Pause/resume the floating button, manually unload VRAM, switch between Eco-GPU and CPU mode, or edit settings directly from the tray.
+- **System Tray Controls:** Pause/resume the floating button, manually unload VRAM, switch between Eco-GPU and CPU mode, toggle Windows Auto-Start, or edit settings directly from the tray.
+- **One-Click Launch & Clean Exit:** Double-click `start.bat` for guided first-time setup and background launch (with automatic GPU/CPU detection), and `end.bat` to stop everything cleanly.
 - **Self-Contained & Clean:** Everything—Python `.venv`, pip caches, `llama-server`, models, and SQLite cache—lives inside the project folder.
 
 ---
@@ -25,10 +26,10 @@ Powered by a **100% local LLM** (`llama-server`), it runs privately on your own 
 
 ### Prerequisites
 - **OS:** Windows 10 / 11
-- **Python:** Python 3.11
+- **Python:** Python 3.10 or newer with Tkinter (3.11 recommended)
 - **GPU (Optional):** NVIDIA GPU with CUDA support for fast local inference (also supports CPU mode)
 
-### Setup
+### Setup (One-Click)
 
 1. **Clone the repository:**
    ```powershell
@@ -36,14 +37,17 @@ Powered by a **100% local LLM** (`llama-server`), it runs privately on your own 
    cd Quick-Meaning-Finder
    ```
 
-2. **Run the automated setup script:**
+2. **Double-click `start.bat`** (or run `.\start.bat` from terminal):
+   On your first launch, a short terminal walkthrough opens to:
+   - Create an isolated Python `.venv` and install lightweight dependencies strictly inside this folder (`scripts/setup.ps1`).
+   - Automatically detect whether you have an NVIDIA GPU (downloads the CUDA `llama-server` build) or CPU-only PC (downloads the smaller CPU build), plus the `Qwen3.5-2B-Q4_K_M.gguf` model (`scripts/download_llm.py`).
+   - Let you toggle **Windows Auto-Start** (`Yes` / `No`) and **Auto Floating Button** (`On` / `Off`), then launch quietly into your system tray.
+
+   Setup checks the configured model file. If an existing Python environment cannot run, setup saves it under `.cache/venv-backup-*` before creating a replacement.
+
+   *(Optional)* To re-run the terminal setup wizard anytime, run `.\start.bat --setup`. To manually run setup or re-download models via PowerShell:
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
-   ```
-   This creates an isolated `.venv` inside the project folder, installs all Python dependencies, and downloads `llama-server` (CUDA) along with the lightweight `Qwen3.5-2B-Q4_K_M.gguf` model.
-
-   *(Optional)* To re-download or update the LLM runtime and model separately later:
-   ```powershell
    .\.venv\Scripts\python.exe .\scripts\download_llm.py
    ```
 
@@ -51,11 +55,9 @@ Powered by a **100% local LLM** (`llama-server`), it runs privately on your own 
 
 ## Usage
 
-### Start the App
-Run from PowerShell inside the project root:
-```powershell
-powershell -ExecutionPolicy Bypass -File .\run.ps1
-```
+### Start & Stop the App
+- **Start:** Double-click **`start.bat`** (runs quietly in the background in your system tray with zero terminal clutter; or use `powershell -ExecutionPolicy Bypass -File .\run.ps1` for console logs).
+- **Stop:** Double-click **`end.bat`** (cleanly stops both the tray app and `llama-server.exe`).
 
 ### How It Works
 - **Highlight & Click:** Select any word, phrase, or sentence in any app → click the floating **Explain** button that appears near your cursor.
@@ -65,6 +67,7 @@ powershell -ExecutionPolicy Bypass -File .\run.ps1
   - Pause / Resume the floating button
   - Unload VRAM manually
   - Toggle Eco-GPU vs. CPU mode
+  - Toggle **Start on Windows Boot** (keeps model unloaded until first lookup)
   - Open `data/config.json` or exit cleanly
 
 ---
@@ -76,6 +79,7 @@ On first run, a local `data/config.json` file is created (based on `config.examp
 - `idle_unload_seconds`: Seconds of inactivity before freeing GPU VRAM (default: `180`)
 - `gpu_layers`: Number of model layers offloaded to GPU (`99` for full GPU, `0` for CPU mode)
 - `auto_float_button`: Enable or disable the floating **Explain** button on text selection
+- `tray_notifications`: Show Windows tray toast notifications for startup GPU/CPU mode and idle VRAM unload (default: `true`)
 - `excluded_processes`: Apps (such as terminals and password managers) where the floating button is disabled
 
 ---
@@ -88,10 +92,15 @@ Quick Meaning Finder/
 ├── README.md
 ├── requirements.txt
 ├── config.example.json    # Default configuration template
-├── run.ps1                # Launches the app using the local environment
+├── start.bat              # One-click setup & background launcher
+├── end.bat                # Cleanly stops the tray app and llama-server.exe
+├── run.ps1                # Launches the app in console mode (for debugging)
 ├── scripts/
-│   ├── setup.ps1          # Creates local .venv, installs deps & downloads LLM
-│   └── download_llm.py    # Downloads llama-server (CUDA) + .gguf model
+│   ├── setup.ps1          # Creates local .venv & installs deps inside this folder
+│   ├── download_llm.py    # Auto-detects GPU/CPU & downloads llama-server + .gguf model
+│   ├── onboarding.py      # Interactive first-run setup walkthrough
+│   ├── launch_app.py      # Background launcher (used by start.bat & Windows Auto-Start)
+│   └── stop_app.py        # Graceful stop helper (used by end.bat)
 ├── src/                   # Application source code
 ├── .venv/                 # [ignored] Local Python 3.11 environment
 ├── .cache/                # [ignored] Local pip & temp caches

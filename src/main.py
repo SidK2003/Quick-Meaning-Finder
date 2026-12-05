@@ -31,26 +31,31 @@ MODEL_PATH = "models/Qwen3.5-2B-Q4_K_M.gguf"
 
 import argparse
 import atexit
+import ctypes
 import os
+from pathlib import Path
 import signal
+import sys
 import threading
 
+from .autostart import is_autostart_enabled, set_autostart
 from .cache_db import DefinitionCache
 from .capture import capture_selected_text, get_cursor_pos, is_meaningful_selection
 from .config import USER_CONFIG_FILE, load_config, save_user_config
+from .gpu_check import detect_nvidia_gpu, has_cuda_backend
 from .hotkey import GlobalHotkeyListener
 from .llm_client import LlamaClient
 from .llm_server import LlamaServerManager
 from .mouse_hook import MouseSelectionMonitor
 from .popup_ui import MeaningPopupManager
-from .single_instance import SingleInstanceLock
+from .single_instance import ShutdownSignal, SingleInstanceLock
 from .tray import TrayController
 
 
 class QuickMeaningApp:
     """Connects capture hooks, SQLite cache, local LLM server, popup UI, and tray."""
 
-    def __init__(self, enable_tray: bool = True) -> None:
+    def __init__(self, enable_tray: bool = True, notify_on_start: bool = True) -> None:
         self.config = load_config(
             defaults={
                 "idle_unload_seconds": IDLE_UNLOAD_SECONDS,
@@ -65,13 +70,28 @@ class QuickMeaningApp:
             }
         )
         self._enable_tray = enable_tray
+        self._notify_on_start = notify_on_start
         self._auto_float_enabled = self.config.auto_float_button
+
+        # Automatic GPU check with clean fallback to CPU mode if needed
+        self._gpu_status = detect_nvidia_gpu()
+        self._cuda_backend_available = has_cuda_backend(self.config.server_exe)
+        self._can_use_gpu = self._gpu_status.has_nvidia_gpu and self._cuda_backend_available
+        self._gpu_fallback_notice: str | None = None
+
+        if self.config.gpu_layers > 0 and not self._can_use_gpu:
+            self.config.gpu_layers = 0
+            if not self._gpu_status.has_nvidia_gpu:
+                self._gpu_fallback_notice = "No compatible NVIDIA GPU found — running in CPU mode"
+            else:
+                self._gpu_fallback_notice = "CUDA backend not found in runtime — running in CPU mode"
 
         self.cache = DefinitionCache(self.config.cache_path) if self.config.cache_enabled else None
         self.tray: TrayController | None = None
         self.server = LlamaServerManager(
             self.config,
             on_state_change=self._refresh_tray,
+            on_idle_unload=self._on_idle_unload,
         )
         self.client = LlamaClient(self.config)
 
@@ -107,6 +127,9 @@ class QuickMeaningApp:
                 on_clear_cache=self._clear_cache,
                 on_open_settings=self._open_user_settings,
                 on_exit=self.shutdown,
+                can_use_gpu=lambda: self._can_use_gpu,
+                is_autostart_enabled=is_autostart_enabled,
+                on_toggle_autostart=self._toggle_autostart,
             )
 
     def start(self, test_term: str | None = None) -> None:
@@ -124,18 +147,27 @@ class QuickMeaningApp:
             self.tray.start()
 
         print("=" * 64)
-        print("Quick Meaning Finder — Phase 3 Running")
+        print("Quick Meaning Finder — Running")
         print(f"  Auto Float Button : {'ON' if self._auto_float_enabled else 'PAUSED'} "
               f"(IBEAM filter={'ON' if self.config.require_ibeam_cursor else 'OFF'})")
         print(f"  Manual Hotkey     : {self.config.hotkey if hotkey_active else 'DISABLED (conflict)'}")
         print(f"  SQLite Cache      : {'ON' if self.cache else 'OFF'} "
               f"({self.cache.count() if self.cache else 0} saved)")
         print(f"  Model             : {self.config.model_path.name}")
-        print(f"  Compute Mode      : {'Eco-GPU' if self.config.gpu_layers > 0 else 'CPU-only (0 VRAM)'} "
-              f"(ngl={self.config.gpu_layers})")
+        if self._gpu_fallback_notice:
+            print(f"  Compute Mode      : CPU-only ({self._gpu_fallback_notice})")
+        elif self.config.gpu_layers > 0:
+            gpu_label = self._gpu_status.gpu_name or "NVIDIA GPU"
+            print(f"  Compute Mode      : Eco-GPU ({gpu_label}, ngl={self.config.gpu_layers})")
+        else:
+            print("  Compute Mode      : CPU-only (0 MB VRAM)")
         print(f"  Idle VRAM Unload  : {self.config.idle_unload_seconds}s")
+        print(f"  Windows Auto-Start: {'ON' if is_autostart_enabled() else 'OFF'}")
         print("  System Tray       : Right-click tray icon for controls & exit.")
         print("=" * 64)
+
+        if self.tray is not None and self.config.tray_notifications and self._notify_on_start:
+            self.tray.notify(self._build_startup_notification())
 
         if test_term:
             x, y = get_cursor_pos()
@@ -182,6 +214,30 @@ class QuickMeaningApp:
                 self.mouse_monitor.stop()
                 self.mouse_monitor = None
 
+    def _build_startup_notification(self) -> str:
+        """Build a clear first-launch / startup tray toast message."""
+        if self._gpu_fallback_notice:
+            return (
+                f"{self._gpu_fallback_notice}. "
+                f"Ready in system tray ({self.config.hotkey})."
+            )
+        if self.config.gpu_layers > 0:
+            gpu_label = self._gpu_status.gpu_name or "GPU"
+            if self.config.idle_unload_seconds > 0:
+                return (
+                    f"Running on GPU ({gpu_label}) — auto-unloads after "
+                    f"{self.config.idle_unload_seconds}s idle to free VRAM."
+                )
+            return f"Ready in system tray — running on GPU ({gpu_label})."
+        return f"Ready in system tray — running in CPU mode ({self.config.hotkey})."
+
+    def _on_idle_unload(self, idle_elapsed: float) -> None:
+        if self.tray is not None and self.config.tray_notifications:
+            target = "GPU VRAM" if self.config.gpu_layers > 0 else "memory"
+            self.tray.notify(
+                f"Model unloaded after {int(idle_elapsed)}s idle to free {target}."
+            )
+
     def _refresh_tray(self) -> None:
         if self.tray is not None:
             self.tray.refresh()
@@ -200,13 +256,33 @@ class QuickMeaningApp:
             save_user_config(self.config)
 
     def _toggle_gpu_mode(self) -> None:
+        if not self._can_use_gpu:
+            self.config.gpu_layers = 0
+            print("[tray] GPU mode unavailable on this machine; staying in CPU mode.")
+            return
         use_gpu = self.config.gpu_layers == 0
         self.config.gpu_layers = 99 if use_gpu else 0
-        mode_label = "Eco-GPU (RTX)" if use_gpu else "CPU-only (0 MB VRAM)"
+        mode_label = "Eco-GPU" if use_gpu else "CPU-only (0 MB VRAM)"
         print(f"[tray] Switching compute mode to {mode_label}...")
         self.server.unload("compute mode switched")
         if USER_CONFIG_FILE.exists():
             save_user_config(self.config)
+
+    def _toggle_autostart(self) -> None:
+        new_state = not is_autostart_enabled()
+        try:
+            set_autostart(new_state)
+        except OSError as err:
+            print(f"[tray] Could not update Windows Auto-Start: {err}")
+            if self.tray is not None and self.config.tray_notifications:
+                self.tray.notify(f"Could not update Windows Auto-Start: {err}")
+            return
+        print(f"[tray] Windows Auto-Start {'ENABLED' if new_state else 'DISABLED'}.")
+        if self.tray is not None and self.config.tray_notifications:
+            if new_state:
+                self.tray.notify("Windows Auto-Start enabled (starts quietly in tray on boot).")
+            else:
+                self.tray.notify("Windows Auto-Start disabled.")
 
     def _clear_cache(self) -> None:
         if self.cache is not None:
@@ -387,8 +463,23 @@ class QuickMeaningApp:
                 self.popup.post_error(req_id, f"Could not generate explanation:\n{err}")
 
 
+def _ensure_stdio_for_background(log_path: Path) -> None:
+    """Redirect None stdout/stderr (when launched via pythonw.exe) to data/app.log."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_file = open(log_path, "w", encoding="utf-8", errors="replace", buffering=1)
+        if sys.stdout is None:
+            sys.stdout = log_file
+        if sys.stderr is None:
+            sys.stderr = log_file
+    except OSError:
+        pass
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Quick Meaning Finder (Phase 3)")
+    parser = argparse.ArgumentParser(description="Quick Meaning Finder")
     parser.add_argument(
         "--test-term",
         type=str,
@@ -400,17 +491,55 @@ def main() -> int:
         action="store_true",
         help="Run without the Windows system tray icon",
     )
+    parser.add_argument(
+        "--autostart",
+        action="store_true",
+        help="Launched automatically on Windows boot (starts silently in tray; model unloaded)",
+    )
+    parser.add_argument(
+        "--no-notify",
+        action="store_true",
+        help="Suppress the startup tray notification",
+    )
     args = parser.parse_args()
 
     cfg_preview = load_config()
+    _ensure_stdio_for_background(cfg_preview.app_log_path)
+
     instance_lock = SingleInstanceLock(cfg_preview.pid_path)
     if not instance_lock.acquire():
-        print("Quick Meaning Finder is already running in your system tray.")
+        msg = "Quick Meaning Finder is already running in your system tray."
+        print(msg)
+        if not args.autostart and not args.no_notify and sys.platform == "win32":
+            ctypes.windll.user32.MessageBoxW(
+                None,
+                msg,
+                "Quick Meaning Finder",
+                0x00000040,  # MB_ICONINFORMATION | MB_OK
+            )
         return 0
 
-    app = QuickMeaningApp(enable_tray=not args.no_tray)
+    shutdown_signal = ShutdownSignal()
+    shutdown_signal.create()
+
+    app = QuickMeaningApp(
+        enable_tray=not args.no_tray,
+        notify_on_start=not args.no_notify and not args.autostart,
+    )
+
+    def _watch_shutdown_event() -> None:
+        if shutdown_signal.wait_for_signal():
+            print("[app] Clean shutdown requested via stop signal.")
+            app.shutdown()
+
+    threading.Thread(
+        target=_watch_shutdown_event,
+        name="ShutdownSignalWatcher",
+        daemon=True,
+    ).start()
 
     def _cleanup() -> None:
+        shutdown_signal.close()
         app.shutdown()
         instance_lock.release()
 

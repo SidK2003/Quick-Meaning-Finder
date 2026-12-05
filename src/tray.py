@@ -11,6 +11,7 @@ the main thread. Gives one-click control over:
 - Exiting cleanly
 """
 
+import threading
 from typing import Callable
 from PIL import Image, ImageDraw
 import pystray
@@ -50,6 +51,9 @@ class TrayController:
         on_clear_cache: Callable[[], None],
         on_open_settings: Callable[[], None],
         on_exit: Callable[[], None],
+        can_use_gpu: Callable[[], bool] | None = None,
+        is_autostart_enabled: Callable[[], bool] | None = None,
+        on_toggle_autostart: Callable[[], None] | None = None,
     ) -> None:
         self._is_auto_float_enabled = is_auto_float_enabled
         self._on_toggle_auto_float = on_toggle_auto_float
@@ -61,8 +65,13 @@ class TrayController:
         self._on_clear_cache = on_clear_cache
         self._on_open_settings = on_open_settings
         self._on_exit = on_exit
+        self._can_use_gpu = can_use_gpu or (lambda: True)
+        self._is_autostart_enabled = is_autostart_enabled or (lambda: False)
+        self._on_toggle_autostart = on_toggle_autostart
 
         self._icon: pystray.Icon | None = None
+        self._ready_event = threading.Event()
+        self._stopped_event = threading.Event()
 
     def start(self) -> None:
         """Create and show the tray icon using pystray's detached Win32 thread."""
@@ -86,9 +95,14 @@ class TrayController:
                 checked=lambda _item: self._is_auto_float_enabled(),
             ),
             pystray.MenuItem(
-                "Use Eco-GPU (RTX VRAM)",
+                lambda _item: (
+                    "Use Eco-GPU (NVIDIA VRAM)"
+                    if self._can_use_gpu()
+                    else "GPU Unavailable (CPU Mode)"
+                ),
                 self._handle_toggle_gpu,
-                checked=lambda _item: self._is_gpu_mode(),
+                checked=lambda _item: self._can_use_gpu() and self._is_gpu_mode(),
+                enabled=lambda _item: self._can_use_gpu(),
             ),
             pystray.MenuItem(
                 lambda _item: (
@@ -106,6 +120,12 @@ class TrayController:
                 enabled=lambda _item: self._get_cache_count() > 0,
             ),
             pystray.MenuItem(
+                "Start on Windows Boot",
+                self._handle_toggle_autostart,
+                checked=lambda _item: self._is_autostart_enabled(),
+                enabled=lambda _item: self._on_toggle_autostart is not None,
+            ),
+            pystray.MenuItem(
                 "Open User Settings (config.json)",
                 self._handle_open_settings,
             ),
@@ -113,6 +133,8 @@ class TrayController:
             pystray.MenuItem("Exit", self._handle_exit),
         )
 
+        self._ready_event.clear()
+        self._stopped_event.clear()
         paused = not self._is_auto_float_enabled()
         self._icon = pystray.Icon(
             name="QuickMeaningFinder",
@@ -120,7 +142,29 @@ class TrayController:
             title="Quick Meaning Finder",
             menu=menu,
         )
-        self._icon.run_detached()
+        self._icon.run_detached(setup=self._on_icon_setup)
+
+    def _on_icon_setup(self, icon: pystray.Icon) -> None:
+        """Called by pystray once the Win32 notification icon handle is registered."""
+        icon.visible = True
+        self._ready_event.set()
+
+    def notify(self, message: str, title: str = "Quick Meaning Finder") -> None:
+        """Show a non-blocking Windows tray toast notification safely."""
+        def _send() -> None:
+            if not self._ready_event.wait(timeout=5.0):
+                return
+            if self._stopped_event.is_set():
+                return
+            icon = self._icon
+            if icon is None:
+                return
+            try:
+                icon.notify(message, title=title)
+            except Exception:
+                pass
+
+        threading.Thread(target=_send, name="TrayNotify", daemon=True).start()
 
     def refresh(self) -> None:
         """Update tray icon badge and dynamic menu labels/checkmarks."""
@@ -135,6 +179,8 @@ class TrayController:
 
     def stop(self) -> None:
         """Remove the tray icon cleanly on shutdown."""
+        self._stopped_event.set()
+        self._ready_event.set()
         if self._icon is not None:
             try:
                 self._icon.stop()
@@ -160,6 +206,11 @@ class TrayController:
 
     def _handle_open_settings(self, _icon, _item) -> None:
         self._on_open_settings()
+
+    def _handle_toggle_autostart(self, _icon, _item) -> None:
+        if self._on_toggle_autostart is not None:
+            self._on_toggle_autostart()
+        self.refresh()
 
     def _handle_exit(self, _icon, _item) -> None:
         self._on_exit()

@@ -1,7 +1,7 @@
 """
-download_llm.py — Downloads llama-server (Windows CUDA + cudart DLLs) and a
-lightweight GGUF model strictly into this project's `runtime/` and `models/`
-directories so nothing is written to the C: drive.
+download_llm.py — Downloads llama-server (CUDA or CPU build) and a lightweight
+GGUF model strictly into this project's `runtime/` and `models/` directories so
+nothing is written outside the project root.
 
 Uses ONLY Python's built-in standard library (no external dependencies needed).
 """
@@ -19,25 +19,27 @@ from pathlib import Path
 
 
 # ---------------------------------------------------------------------------
-# Paths: Everything resolves relative to this project's root folder (D:\...)
+# Paths: Everything resolves relative to this project's root folder
 # ---------------------------------------------------------------------------
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 RUNTIME_DIR = PROJECT_ROOT / "runtime" / "llama"
 MODELS_DIR = PROJECT_ROOT / "models"
 CACHE_TMP_DIR = PROJECT_ROOT / ".cache" / "tmp"
 
-# Ensure Python's temp module also stays inside this project (never C:\Users\...)
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from src.gpu_check import detect_nvidia_gpu  # noqa: E402
+
+# Ensure Python's temp module also stays inside this project
 CACHE_TMP_DIR.mkdir(parents=True, exist_ok=True)
 tempfile.tempdir = str(CACHE_TMP_DIR)
 
-# GitHub API endpoint listing recent official llama.cpp releases
-# (We scan recent releases instead of `/latest` because tag-only releases like v1.1.1
-# occasionally have empty asset lists.)
+# GitHub API endpoint + rate-limit-free HTML fallback for llama.cpp releases
 LLAMA_RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10"
+LLAMA_RELEASES_HTML = "https://github.com/ggml-org/llama.cpp/releases"
 
 # Curated lightweight GGUF models hosted on Hugging Face.
-# Qwen3.5-2B (Q4_K_M) gives the strongest balance of tiny size (~1.5 GB),
-# sharp vocabulary/idiom quality, and reliable "Unknown term" adherence.
 MODEL_PRESETS = {
     "qwen3.5-2b": {
         "repo": "unsloth/Qwen3.5-2B-GGUF",
@@ -54,17 +56,22 @@ MODEL_PRESETS = {
 USER_AGENT = "QuickMeaningFinder-Downloader/1.0"
 
 
-def fetch_json(url: str) -> dict | list:
-    """Fetch and parse a JSON document from a URL using Python's stdlib."""
+def fetch_text(url: str, accept: str = "text/html") -> str:
+    """Fetch a text/HTML/JSON response from a URL using Python's stdlib."""
     request = urllib.request.Request(
         url,
         headers={
             "User-Agent": USER_AGENT,
-            "Accept": "application/json",
+            "Accept": accept,
         },
     )
     with urllib.request.urlopen(request, timeout=30) as response:
-        return json.loads(response.read().decode("utf-8"))
+        return response.read().decode("utf-8", errors="replace")
+
+
+def fetch_json(url: str) -> dict | list:
+    """Fetch and parse a JSON document from a URL using Python's stdlib."""
+    return json.loads(fetch_text(url, accept="application/json"))
 
 
 def download_file(url: str, destination: Path, force: bool = False) -> Path:
@@ -104,7 +111,6 @@ def download_file(url: str, destination: Path, force: bool = False) -> Path:
                     out_file.write(chunk)
                     downloaded += len(chunk)
 
-                    # Print a clean, single-line progress indicator
                     done_mb = downloaded / (1024 * 1024)
                     if total_bytes > 0:
                         total_mb = total_bytes / (1024 * 1024)
@@ -117,26 +123,18 @@ def download_file(url: str, destination: Path, force: bool = False) -> Path:
                     else:
                         print(f"\r  -> {destination.name}: {done_mb:.1f} MB", end="", flush=True)
 
-        print()  # Newline after progress finishes
+        print()
         shutil.move(str(temp_file), str(destination))
         return destination
 
     except Exception:
-        # Clean up partial file if anything fails
         if temp_file.exists():
             temp_file.unlink()
         raise
 
 
 def select_cuda_release_assets(assets: list[dict]) -> tuple[dict, dict | None]:
-    """
-    Pick the matching Windows x64 CUDA binary zip and cudart DLL zip from
-    llama.cpp release assets.
-
-    Returns:
-        (llama_bin_asset, cudart_asset_or_None)
-    """
-    # Regex captures the CUDA version tag (e.g., "12.4", "13.1") so we pair matching zips
+    """Pick the matching Windows x64 CUDA binary zip and cudart DLL zip."""
     bin_pattern = re.compile(r"^llama-.*-bin-win-cuda-([0-9.]+)-x64\.zip$", re.IGNORECASE)
     cudart_pattern = re.compile(r"^cudart-llama-bin-win-cuda-([0-9.]+)-x64\.zip$", re.IGNORECASE)
 
@@ -152,11 +150,9 @@ def select_cuda_release_assets(assets: list[dict]) -> tuple[dict, dict | None]:
 
     if not bin_by_cuda:
         raise RuntimeError(
-            "Could not find any Windows x64 CUDA asset in the latest llama.cpp release."
+            "Could not find any Windows x64 CUDA asset in the llama.cpp release."
         )
 
-    # Prefer CUDA 12.x when available because it works smoothly across standard
-    # NVIDIA drivers (including RTX 40-series) without requiring the newest toolkit.
     cuda_versions = sorted(
         bin_by_cuda.keys(),
         key=lambda v: [int(p) for p in v.split(".") if p.isdigit()],
@@ -167,13 +163,64 @@ def select_cuda_release_assets(assets: list[dict]) -> tuple[dict, dict | None]:
     return bin_by_cuda[chosen_cuda], cudart_by_cuda.get(chosen_cuda)
 
 
+def select_cpu_release_assets(assets: list[dict]) -> tuple[dict, dict | None]:
+    """Pick the Windows x64 CPU binary zip (much smaller for non-NVIDIA PCs)."""
+    cpu_pattern = re.compile(r"^llama-.*-bin-win-cpu-x64\.zip$", re.IGNORECASE)
+    for asset in assets:
+        name = asset.get("name", "")
+        if cpu_pattern.match(name):
+            return asset, None
+    raise RuntimeError("Could not find any Windows x64 CPU asset in the llama.cpp release.")
+
+
+def _fetch_releases_via_html() -> list[dict]:
+    """Rate-limit-free fallback scraping GitHub release tags + expanded_assets."""
+    releases_html = fetch_text(LLAMA_RELEASES_HTML)
+    tags: list[str] = []
+    for tag in re.findall(r"/ggml-org/llama\.cpp/releases/tag/(b\d+)", releases_html):
+        if tag not in tags:
+            tags.append(tag)
+        if len(tags) >= 6:
+            break
+
+    results: list[dict] = []
+    for tag in tags:
+        expanded_url = f"https://github.com/ggml-org/llama.cpp/releases/expanded_assets/{tag}"
+        expanded_html = fetch_text(expanded_url)
+        hrefs = re.findall(
+            r'href="(/ggml-org/llama\.cpp/releases/download/[^"]+\.zip)"',
+            expanded_html,
+        )
+        assets = [
+            {
+                "name": href.rsplit("/", 1)[-1],
+                "browser_download_url": f"https://github.com{href}",
+            }
+            for href in hrefs
+        ]
+        results.append({"tag_name": tag, "draft": False, "assets": assets})
+    return results
+
+
+def _get_recent_releases() -> list[dict]:
+    """Try GitHub REST API first; fall back to HTML release scraping on 403/rate-limit."""
+    try:
+        return fetch_json(LLAMA_RELEASES_API)
+    except urllib.error.HTTPError as err:
+        if err.code in (403, 429):
+            print("[info] GitHub API rate limit hit; using direct release page fallback...")
+            return _fetch_releases_via_html()
+        raise
+    except Exception:
+        return _fetch_releases_via_html()
+
+
 def extract_zip_flat_into(zip_path: Path, target_dir: Path) -> None:
     """
     Extract files from `zip_path` into `target_dir`.
 
-    If the archive nests files inside a top-level subfolder, we preserve only the
-    filenames so `llama-server.exe` and all `.dll` files sit side-by-side directly
-    inside `runtime/llama/`.
+    Preserves only filenames so `llama-server.exe` and all `.dll` files sit
+    side-by-side directly inside `runtime/llama/`.
     """
     target_dir.mkdir(parents=True, exist_ok=True)
 
@@ -191,15 +238,32 @@ def extract_zip_flat_into(zip_path: Path, target_dir: Path) -> None:
                 shutil.copyfileobj(src, dst)
 
 
-def download_llama_server(force: bool = False) -> Path:
-    """Download and extract llama-server.exe (CUDA) + runtime DLLs into runtime/llama/."""
-    server_exe = RUNTIME_DIR / "llama-server.exe"
-    if server_exe.exists() and not force:
-        print(f"[skip] llama-server.exe already present at {server_exe}")
-        return server_exe
+def resolve_backend(requested: str) -> str:
+    """Resolve 'auto' to 'cuda' if an NVIDIA GPU is detected, otherwise 'cpu'."""
+    if requested in ("cuda", "cpu"):
+        return requested
+    gpu = detect_nvidia_gpu()
+    if gpu.has_nvidia_gpu:
+        print(f"[gpu-check] Detected NVIDIA GPU: {gpu.gpu_name} -> downloading CUDA build")
+        return "cuda"
+    print("[gpu-check] No compatible NVIDIA GPU found -> downloading lightweight CPU build")
+    return "cpu"
 
-    print("\n=== Step 1/2: Fetching latest llama.cpp Windows CUDA release info ===")
-    releases = fetch_json(LLAMA_RELEASES_API)
+
+def download_llama_server(force: bool = False, backend: str = "auto") -> Path:
+    """Download and extract llama-server.exe + runtime DLLs into runtime/llama/."""
+    chosen_backend = resolve_backend(backend)
+    server_exe = RUNTIME_DIR / "llama-server.exe"
+    has_cuda = (RUNTIME_DIR / "ggml-cuda.dll").exists()
+
+    if server_exe.exists() and not force:
+        if chosen_backend == "cpu" or has_cuda:
+            print(f"[skip] llama-server.exe already present at {server_exe}")
+            return server_exe
+        print("[info] Upgrading existing CPU runtime to CUDA build for detected NVIDIA GPU...")
+
+    print(f"\n=== Step 1/2: Fetching latest llama.cpp Windows ({chosen_backend.upper()}) release ===")
+    releases = _get_recent_releases()
 
     tag = None
     bin_asset = None
@@ -212,7 +276,10 @@ def download_llama_server(force: bool = False) -> Path:
         if not assets:
             continue
         try:
-            bin_asset, cudart_asset = select_cuda_release_assets(assets)
+            if chosen_backend == "cuda":
+                bin_asset, cudart_asset = select_cuda_release_assets(assets)
+            else:
+                bin_asset, cudart_asset = select_cpu_release_assets(assets)
             tag = release.get("tag_name", "unknown")
             break
         except RuntimeError:
@@ -220,14 +287,13 @@ def download_llama_server(force: bool = False) -> Path:
 
     if not bin_asset:
         raise RuntimeError(
-            "Could not find any Windows x64 CUDA build in recent llama.cpp releases."
+            f"Could not find any Windows x64 {chosen_backend.upper()} build in recent llama.cpp releases."
         )
     print(f"Latest release: {tag}")
     print(f"Selected binary: {bin_asset['name']}")
     if cudart_asset:
         print(f"Selected CUDA runtime DLLs: {cudart_asset['name']}")
 
-    # Download archives into local .cache/tmp, extract, then delete the zips to save disk space
     bin_zip = CACHE_TMP_DIR / bin_asset["name"]
     download_file(bin_asset["browser_download_url"], bin_zip, force=True)
 
@@ -284,13 +350,19 @@ def download_model(preset_key: str, force: bool = False) -> Path:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Download llama-server (CUDA) and lightweight GGUF model into this project."
+        description="Download llama-server and lightweight GGUF model into this project."
     )
     parser.add_argument(
         "--model",
         choices=list(MODEL_PRESETS.keys()),
         default="qwen3.5-2b",
         help="Which model preset to download (default: qwen3.5-2b)",
+    )
+    parser.add_argument(
+        "--backend",
+        choices=["auto", "cuda", "cpu"],
+        default="auto",
+        help="Runtime backend to download (default: auto-detect NVIDIA GPU)",
     )
     parser.add_argument(
         "--force",
@@ -311,7 +383,7 @@ def main() -> int:
 
     try:
         if not args.skip_server:
-            download_llama_server(force=args.force)
+            download_llama_server(force=args.force, backend=args.backend)
         if not args.skip_model:
             download_model(args.model, force=args.force)
     except urllib.error.HTTPError as err:

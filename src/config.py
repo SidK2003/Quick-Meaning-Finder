@@ -41,6 +41,7 @@ class AppConfig:
     server_exe: Path = RUNTIME_DIR / "llama-server.exe"
     model_path: Path = MODELS_DIR / "Qwen3.5-2B-Q4_K_M.gguf"
     log_path: Path = DATA_DIR / "llama-server.log"
+    app_log_path: Path = DATA_DIR / "app.log"
     cache_path: Path = DATA_DIR / "cache.db"
     pid_path: Path = DATA_DIR / "app.pid"
 
@@ -57,6 +58,7 @@ class AppConfig:
     float_button_timeout_ms: int = 3500
     require_ibeam_cursor: bool = True
     cache_enabled: bool = True
+    tray_notifications: bool = True
 
     enable_thinking: bool = False
     temperature: float = 0.1
@@ -79,6 +81,14 @@ class AppConfig:
             "keepassxc.exe",
         )
     )
+
+    def has_model(self) -> bool:
+        """Check the configured GGUF file before treating setup as complete."""
+        try:
+            with self.model_path.open("rb") as model:
+                return model.read(4) == b"GGUF"
+        except (FileNotFoundError, IsADirectoryError):
+            return False
 
 
 def _resolve_project_path(raw_path: str) -> Path:
@@ -138,6 +148,8 @@ def load_config(defaults: dict | None = None) -> AppConfig:
         cfg.require_ibeam_cursor = bool(merged_data["require_ibeam_cursor"])
     if "cache_enabled" in merged_data:
         cfg.cache_enabled = bool(merged_data["cache_enabled"])
+    if "tray_notifications" in merged_data:
+        cfg.tray_notifications = bool(merged_data["tray_notifications"])
     if "enable_thinking" in merged_data:
         cfg.enable_thinking = bool(merged_data["enable_thinking"])
     if "temperature" in merged_data:
@@ -168,6 +180,7 @@ def save_user_config(cfg: AppConfig) -> Path:
         "float_button_timeout_ms": cfg.float_button_timeout_ms,
         "require_ibeam_cursor": cfg.require_ibeam_cursor,
         "cache_enabled": cfg.cache_enabled,
+        "tray_notifications": cfg.tray_notifications,
         "enable_thinking": cfg.enable_thinking,
         "temperature": cfg.temperature,
         "max_tokens": cfg.max_tokens,

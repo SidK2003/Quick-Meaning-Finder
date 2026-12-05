@@ -27,9 +27,11 @@ class LlamaServerManager:
         self,
         config: AppConfig,
         on_state_change: Callable[[], None] | None = None,
+        on_idle_unload: Callable[[float], None] | None = None,
     ) -> None:
         self.config = config
         self._on_state_change = on_state_change
+        self._on_idle_unload = on_idle_unload
         self._lock = threading.Lock()
         self._process: subprocess.Popen | None = None
         self._log_file = None
@@ -229,6 +231,7 @@ class LlamaServerManager:
                 continue
 
             unloaded = False
+            idle_elapsed = 0.0
             with self._lock:
                 if not self.is_running() or self._active_requests > 0:
                     continue
@@ -242,10 +245,18 @@ class LlamaServerManager:
                     unloaded = True
             if unloaded:
                 self._notify_state_change()
+                self._notify_idle_unload(idle_elapsed)
 
     def _notify_state_change(self) -> None:
         if self._on_state_change is not None:
             try:
                 self._on_state_change()
+            except Exception:
+                pass
+
+    def _notify_idle_unload(self, idle_elapsed: float) -> None:
+        if self._on_idle_unload is not None:
+            try:
+                self._on_idle_unload(idle_elapsed)
             except Exception:
                 pass

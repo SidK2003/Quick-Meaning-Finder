@@ -10,6 +10,7 @@
   "auto_float_button": true,
   "float_button_timeout_ms": 3500,
   "require_ibeam_cursor": true,
+  "tray_notifications": true,
   "enable_thinking": false,
   "temperature": 0.1,
   "max_tokens": 120,

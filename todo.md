@@ -20,19 +20,15 @@
   - Local SQLite definition cache (`data/cache.db`) for `< 5 ms` repeat lookups (zero VRAM wake-up on cache hits) + Retry button to bypass cache.
   - Single-instance lock (`Local\QuickMeaningFinder_SingleInstance` + `data/app.pid`) + editable `data/config.json` / exclusion list shortcut.
 
+- [x] **Packaging & First-Run Onboarding — One-Click `start.bat` & `end.bat` + Windows Auto-Start** *(User Request)*
+  - Added `start.bat` (`scripts/launch_app.py`, `scripts/onboarding.py`) so cloning the repo and clicking `start.bat` runs an interactive first-time terminal walkthrough, sets up `.venv`/runtime/model strictly inside the project folder, then launches silently in the system tray (no persistent terminal clutter).
+  - Added automatic NVIDIA GPU detection (`src/gpu_check.py`) with CPU fallback (both at download time in `scripts/download_llm.py` and at runtime in `src/main.py`) plus clear Windows tray toast notifications (`src/tray.py`) for startup mode and idle VRAM unload.
+  - Added `end.bat` (`scripts/stop_app.py` + `ShutdownSignal`) to cleanly and completely stop the tray app and project-local `llama-server.exe`.
+  - Added Windows Auto-Start (`src/autostart.py`, `HKCU\...\Run`, also toggleable from the system tray) so the lightweight tray listener starts on boot without loading the AI model.
+
 ---
 
 ## Upcoming Phases & Requested Features
-
-- [ ] **Later Packaging — One-Click `start.bat` & `end.bat` + Windows Auto-Start** *(User Request)*
-  - Add `start.bat` so cloning the repo and clicking `start.bat` sets up/launches the app cleanly in the background (no persistent terminal clutter).
-  - Add clear first-run & runtime user notifications (Windows tray toast / brief startup status):
-    - e.g., `"Setting up local environment / downloading model..."` on first launch when `.venv`, `llama-server.exe`, or `.gguf` is missing.
-    - Automatic GPU check with clear fallback notice: e.g., `"No compatible NVIDIA GPU found — running in CPU mode"` vs `"Running on GPU (auto-unloads after 180s idle to free VRAM)"`.
-    - Status notification when the model unloads due to idle timeout or is ready in the system tray.
-  - Add `end.bat` so clicking `end.bat` cleanly and completely stops the running app and `llama-server.exe`.
-  - Add Windows Auto-Start support so the program launches automatically when Windows boots. (Model doesn't get loaded just the program starts)
-  - Even on a user's PC everything should be downloaded (models, cache, libraries) in the root directory of the project only, just like how it's for me.
 
 - [ ] **Later Feature — Follow-Up Chat Inside the Popup Card** *(User Request)*
   - Add an input box / follow-up bar inside the explanation card so you can ask follow-up questions about the highlighted word or phrase (multi-turn conversation context within the current popup session).
@@ -57,9 +53,5 @@
   - Add local speech-to-text support (Whisper) so users can speak follow-up questions in the follow-up chat card.
   - **Strict Lazy Loading:** Load and run the Whisper model and STT code only when the user clicks the microphone icon in the follow-up card, minimizing idle RAM/VRAM usage.
 
-- [ ] **Later Onboarding — Interactive First-Run Setup Wizard in `start.bat`** *(User Request)*
-  - When `start.bat` runs for the first time, open a terminal window that briefly introduces the app and shows live status updates for what is happening (e.g., environment setup, `"Model is downloading..."`).
-  - Provide simple one-time setup prompts in the terminal so the user can configure:
-    - **Windows Auto-Start** on boot (`Yes` / `No`).
-    - **Instant Lookup Mode** (`On` / `Off`), informing the user that this setting can also be toggled anytime from the system tray icon.
-  - Once setup finishes and the app launches into the system tray, close the setup terminal cleanly.
+- [ ] **Later Onboarding — Add Instant Lookup Toggle to First-Run Setup Wizard** *(User Request)*
+  - Once **Instant Lookup Mode** is implemented, add its `On` / `Off` toggle directly into `scripts/onboarding.py` (the terminal setup wizard already handles intro, live setup/download progress, GPU check, Windows Auto-Start, Auto Floating Button, and closing cleanly once launched).
