@@ -22,7 +22,7 @@ After setup, the app explains selected text offline using a local language model
 4. Choose whether the app starts when you sign in to Windows or adds a desktop shortcut. You can turn off **Start on Windows Boot** from the tray menu at any time.
 5. When setup confirms the chosen model is ready, click **Close** to start the app. Look for the blue magnifying glass in the Windows system tray and select some text to try it.
 
-The executable supports 64-bit Windows 10 and 11 and includes Python. The suggested installation folder is `%LOCALAPPDATA%\QuickMeaningFinder`. After setup, launch `QuickMeaningFinder.exe` from the installation folder or use the desktop shortcut if you created one. Explanations work offline.
+The executable supports 64-bit Windows 10 and 11 and bundles the Python runtime it needs. The suggested installation folder is `%LOCALAPPDATA%\QuickMeaningFinder`. After setup, launch `QuickMeaningFinder.exe` from the installation folder or use the desktop shortcut if you created one. Explanations work offline.
 
 If setup reports a missing Windows library, use the link in the setup window to install Microsoft Visual C++ Redistributable (x64), then retry.
 
@@ -58,15 +58,13 @@ Open `data/config.json` from the tray menu to change the hotkey, excluded apps, 
 
 When running from source, use `powershell -ExecutionPolicy Bypass -File .\run.ps1` for console output.
 
-## Build a Windows release
+## Build the Windows executable
 
-`QuickMeaningFinder.exe` packages the Python interpreter, app code, and dependencies as they were when you built it. Rebuild it after changing code or bundled dependencies if you want the EXE to include those changes. You can test code changes from source between builds. Changing your installed settings or downloading another model takes effect independently of the EXE.
-
-On 64-bit Windows with Python 3.13 and Tkinter, install the build dependencies the first time and run the build script from the repo folder.
+On 64-bit Windows with Python 3.13 and Tkinter, run these commands from the repository root.
 
 ```powershell
 python -m pip install -r requirements-build.txt
 powershell -ExecutionPolicy Bypass -File .\scripts\build_windows.ps1
 ```
 
-The executable is written to `dist/QuickMeaningFinder.exe`. The **Build Windows executable** GitHub Actions workflow can also build it on demand. Pushing a version tag such as `v1.0.0` creates a draft GitHub Release with the executable attached, ready to review and publish.
+The build writes `dist/QuickMeaningFinder.exe`. You can also build it on demand with the [GitHub Actions workflow](.github/workflows/windows-build.yml).
