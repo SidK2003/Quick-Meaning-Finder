@@ -65,6 +65,7 @@ class TrayController:
         on_select_paused: Callable[[], None],
         is_gpu_mode: Callable[[], bool],
         on_toggle_gpu_mode: Callable[[], None],
+        model_name: str,
         is_model_loaded: Callable[[], bool],
         on_unload_vram: Callable[[], None],
         get_cache_size: Callable[[], int],
@@ -83,6 +84,7 @@ class TrayController:
         self._on_select_paused = on_select_paused
         self._is_gpu_mode = is_gpu_mode
         self._on_toggle_gpu_mode = on_toggle_gpu_mode
+        self._model_name = model_name.replace("&", "&&")  # Escape Win32 menu mnemonics.
         self._is_model_loaded = is_model_loaded
         self._on_unload_vram = on_unload_vram
         self._get_cache_size = get_cache_size
@@ -110,6 +112,7 @@ class TrayController:
                 None,
                 enabled=False,
             ),
+            pystray.MenuItem(f"Configured model: {self._model_name}", None, enabled=False),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(
                 'Show "Explain" Button on Select',

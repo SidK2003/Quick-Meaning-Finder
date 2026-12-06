@@ -22,6 +22,7 @@ cd Quick-Meaning-Finder
 
 - Select text and click **Explain** or press `Ctrl+Shift+Space`.
 - Right-click the tray icon to choose the floating button, Instant Explain Mode (opens the popup when you select text), or hotkey-only mode.
+- The tray menu shows the configured model's filename under **Configured model**, even when the model is unloaded.
 - To quit, choose **Exit** from the tray menu or run `end.bat`.
 
 Both the mouse trigger and the shortcut skip apps in `excluded_processes` and exclusive fullscreen Direct3D games.

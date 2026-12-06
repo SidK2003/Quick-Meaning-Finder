@@ -131,6 +131,7 @@ class QuickMeaningApp:
                 on_select_paused=lambda: self._set_selection_mode("paused"),
                 is_gpu_mode=lambda: self.config.gpu_layers > 0,
                 on_toggle_gpu_mode=self._toggle_gpu_mode,
+                model_name=self.config.model_path.name,
                 is_model_loaded=self.server.is_running,
                 on_unload_vram=lambda: self.server.unload("tray manual unload"),
                 get_cache_size=lambda: self.cache.size_bytes() if self.cache else 0,
