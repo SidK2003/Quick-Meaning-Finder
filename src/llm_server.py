@@ -36,6 +36,7 @@ class LlamaServerManager:
         self._lock = threading.Lock()
         self._process: subprocess.Popen | None = None
         self._log_file = None
+        self._load_mode_supported: bool | None = None
 
         # Tracks activity so the idle watchdog never unloads mid-response
         self._active_requests = 0
@@ -189,14 +190,16 @@ class LlamaServerManager:
             "--reasoning", "on" if self.config.enable_thinking else "off",
             "--reasoning-budget", "-1" if self.config.enable_thinking else "0",
         ]
+        # CREATE_NO_WINDOW prevents a black console window from flashing on Windows.
+        creation_flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         env = None
         if self.config.gpu_layers == 0:
             # Zero GPU layers alone still allows CUDA initialization and compute.
             cmd.extend(["--device", "none"])
             env = {**os.environ, "CUDA_VISIBLE_DEVICES": "-1"}
-
-        # CREATE_NO_WINDOW prevents a black console window from flashing on Windows
-        creation_flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        elif self.config.gpu_layers > 0 and self._supports_load_mode(creation_flags):
+            # Avoid keeping GPU-offloaded weights in the mapped working set.
+            cmd.extend(["--load-mode", "none"])
 
         print(
             f"[llm-server] Starting on {self.config.host}:{self.config.port} "
@@ -210,6 +213,27 @@ class LlamaServerManager:
             creationflags=creation_flags,
             env=env,
         )
+
+    def _supports_load_mode(self, creation_flags: int) -> bool:
+        """Check the installed server once, since setup can reuse older builds."""
+        if self._load_mode_supported is None:
+            try:
+                result = subprocess.run(
+                    [str(self.config.server_exe), "--help"],
+                    cwd=self.config.server_exe.parent,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    errors="replace",
+                    timeout=3.0,
+                    creationflags=creation_flags,
+                )
+                self._load_mode_supported = (
+                    result.returncode == 0 and "--load-mode" in result.stdout.split()
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                self._load_mode_supported = False
+        return self._load_mode_supported
 
     def _terminate_process_locked(self) -> None:
         """Gracefully terminate llama-server.exe (or force-kill if it hangs)."""
