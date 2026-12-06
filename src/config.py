@@ -1,29 +1,41 @@
 """
 config.py — Central configuration and path management.
 
-All paths resolve relative to the project folder on D: so that temporary files,
-logs, models, SQLite cache, and runtime binaries stay inside this workspace.
+Source runs store data in the project folder. The standalone app stores its
+files in the Windows installation folder chosen during setup.
 """
 
 from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-RUNTIME_DIR = PROJECT_ROOT / "runtime" / "llama"
-MODELS_DIR = PROJECT_ROOT / "models"
-DATA_DIR = PROJECT_ROOT / "data"
-CACHE_TMP_DIR = PROJECT_ROOT / ".cache" / "tmp"
+IS_FROZEN = getattr(sys, "frozen", False)
+DEFAULT_INSTALL_FOLDER = PROJECT_ROOT
+REGISTERED_INSTALL_FOLDER = None
+if IS_FROZEN:
+    from .install_location import installed_folder
+
+    local_app_data = os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
+    DEFAULT_INSTALL_FOLDER = Path(local_app_data) / "QuickMeaningFinder"
+    REGISTERED_INSTALL_FOLDER = installed_folder()
+
+APP_ROOT = REGISTERED_INSTALL_FOLDER or DEFAULT_INSTALL_FOLDER
+
+RUNTIME_DIR = APP_ROOT / "runtime" / "llama"
+MODELS_DIR = APP_ROOT / "models"
+DATA_DIR = APP_ROOT / "data"
+CACHE_TMP_DIR = APP_ROOT / ".cache" / "tmp"
 USER_CONFIG_FILE = DATA_DIR / "config.json"
 
 
 def configure_local_environment() -> None:
     """
-    Force Python and subprocess temp folders to stay inside `.cache/tmp`
-    within this project folder instead of writing to the C: drive.
+    Keep Python and subprocess temporary files in the app's `.cache/tmp` folder.
     """
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     CACHE_TMP_DIR.mkdir(parents=True, exist_ok=True)
@@ -51,7 +63,7 @@ class AppConfig:
     # 99 = Eco-GPU (RTX 4070 Super), 0 = CPU-only (0 MB VRAM)
     gpu_layers: int = 99
     context_size: int = 2048
-    idle_unload_seconds: int = 180
+    idle_unload_seconds: int = 60
 
     hotkey: str = "Ctrl+Shift+Space"
     auto_float_button: bool = True
@@ -92,15 +104,15 @@ class AppConfig:
             return False
 
 
-def _resolve_project_path(raw_path: str) -> Path:
+def _resolve_app_path(raw_path: str) -> Path:
     path = Path(raw_path)
-    return path if path.is_absolute() else (PROJECT_ROOT / path)
+    return path if path.is_absolute() else (APP_ROOT / path)
 
 
-def _to_portable_path(path: Path) -> str:
-    """Store paths relative to PROJECT_ROOT when inside it (for easy sharing/portability)."""
+def _to_portable_path(path: Path, root: Path) -> str:
+    """Store paths relative to the app's data root when inside it."""
     try:
-        return path.resolve().relative_to(PROJECT_ROOT.resolve()).as_posix()
+        return path.resolve().relative_to(root.resolve()).as_posix()
     except ValueError:
         return str(path)
 
@@ -111,14 +123,15 @@ def _rename_instant_mode_setting(settings: dict) -> None:
         settings.setdefault("instant_explain_mode", settings.pop(legacy_key))
 
 
-def load_config(defaults: dict | None = None) -> AppConfig:
+def load_config(defaults: dict | None = None, *, prepare_environment: bool = True) -> AppConfig:
     """
     Build an AppConfig using this order of priority (later wins):
     1. Built-in AppConfig defaults
     2. `defaults` passed from the top of `src/main.py`
     3. Optional `data/config.json` (if the user created/edited it via Tray Settings)
     """
-    configure_local_environment()
+    if prepare_environment:
+        configure_local_environment()
     cfg = AppConfig()
     merged_data: dict = {}
 
@@ -134,9 +147,9 @@ def load_config(defaults: dict | None = None) -> AppConfig:
         merged_data.update(saved)
 
     if "server_exe" in merged_data:
-        cfg.server_exe = _resolve_project_path(str(merged_data["server_exe"]))
+        cfg.server_exe = _resolve_app_path(str(merged_data["server_exe"]))
     if "model_path" in merged_data:
-        cfg.model_path = _resolve_project_path(str(merged_data["model_path"]))
+        cfg.model_path = _resolve_app_path(str(merged_data["model_path"]))
     if "host" in merged_data:
         cfg.host = str(merged_data["host"])
     if "port" in merged_data:
@@ -175,11 +188,11 @@ def load_config(defaults: dict | None = None) -> AppConfig:
     return cfg
 
 
-def save_user_config(cfg: AppConfig) -> Path:
+def save_user_config(cfg: AppConfig, *, root: Path = APP_ROOT) -> Path:
     """Persist current settings to `data/config.json` (gitignored)."""
     payload = {
-        "model_path": _to_portable_path(cfg.model_path),
-        "server_exe": _to_portable_path(cfg.server_exe),
+        "model_path": _to_portable_path(cfg.model_path, root),
+        "server_exe": _to_portable_path(cfg.server_exe, root),
         "host": cfg.host,
         "port": cfg.port,
         "gpu_layers": cfg.gpu_layers,
@@ -197,20 +210,20 @@ def save_user_config(cfg: AppConfig) -> Path:
         "max_tokens": cfg.max_tokens,
         "excluded_processes": list(cfg.excluded_processes),
     }
-    return update_user_config(payload)
+    return update_user_config(payload, config_file=root / "data" / "config.json")
 
 
-def update_user_config(changes: dict) -> Path:
+def update_user_config(changes: dict, *, config_file: Path = USER_CONFIG_FILE) -> Path:
     """Merge preferences into the current file and publish a complete JSON document."""
-    USER_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
-    saved = json.loads(USER_CONFIG_FILE.read_text(encoding="utf-8")) if USER_CONFIG_FILE.exists() else {}
+    config_file.parent.mkdir(parents=True, exist_ok=True)
+    saved = json.loads(config_file.read_text(encoding="utf-8")) if config_file.exists() else {}
     saved.update(changes)
     _rename_instant_mode_setting(saved)
-    with tempfile.NamedTemporaryFile(dir=USER_CONFIG_FILE.parent, delete=False) as temp:
+    with tempfile.NamedTemporaryFile(dir=config_file.parent, delete=False) as temp:
         path = Path(temp.name)
     try:
         path.write_text(json.dumps(saved, indent=2), encoding="utf-8")
-        path.replace(USER_CONFIG_FILE)
+        path.replace(config_file)
     finally:
         path.unlink(missing_ok=True)
-    return USER_CONFIG_FILE
+    return config_file

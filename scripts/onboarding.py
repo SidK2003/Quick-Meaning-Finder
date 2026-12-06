@@ -23,15 +23,14 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from scripts.download_llm import MODEL_PRESETS, MODELS_DIR, download_llama_server, download_model  # noqa: E402
+from scripts.download_llm import MODEL_PRESETS, SETUP_MODEL_PRESETS, download_llama_server, download_model  # noqa: E402
 from scripts.stop_app import main as stop_running_app  # noqa: E402
 from src.autostart import is_autostart_enabled, set_autostart  # noqa: E402
-from src.config import DATA_DIR, USER_CONFIG_FILE, load_config, save_user_config, update_user_config  # noqa: E402
+from src.config import DATA_DIR, MODELS_DIR, USER_CONFIG_FILE, load_config, save_user_config, update_user_config  # noqa: E402
 from src.gpu_check import detect_nvidia_gpu, has_cuda_backend  # noqa: E402
 
 
 ONBOARDED_MARKER = DATA_DIR / ".onboarded"
-SETUP_MODEL_PRESETS = ("qwen3.5-2b", "qwen3.5-4b")
 
 
 def _ask_yes_no(question: str, default: bool) -> bool:

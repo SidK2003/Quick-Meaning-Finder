@@ -5,7 +5,7 @@
   "port": 8765,
   "gpu_layers": 99,
   "context_size": 2048,
-  "idle_unload_seconds": 180,
+  "idle_unload_seconds": 60,
   "hotkey": "Ctrl+Shift+Space",
   "auto_float_button": true,
   "instant_explain_mode": false,

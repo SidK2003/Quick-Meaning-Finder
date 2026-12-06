@@ -1,10 +1,4 @@
-"""
-download_llm.py — Downloads llama-server (CUDA or CPU build) and a lightweight
-GGUF model strictly into this project's `runtime/` and `models/` directories so
-nothing is written outside the project root.
-
-Uses ONLY Python's built-in standard library (no external dependencies needed).
-"""
+"""Download llama-server and GGUF models using only the standard library."""
 
 import argparse
 import json
@@ -16,24 +10,16 @@ import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
+from typing import Callable
 
 
-# ---------------------------------------------------------------------------
-# Paths: Everything resolves relative to this project's root folder
-# ---------------------------------------------------------------------------
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-RUNTIME_DIR = PROJECT_ROOT / "runtime" / "llama"
-MODELS_DIR = PROJECT_ROOT / "models"
-CACHE_TMP_DIR = PROJECT_ROOT / ".cache" / "tmp"
 
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from src.config import MODELS_DIR, RUNTIME_DIR  # noqa: E402
 from src.gpu_check import detect_nvidia_gpu  # noqa: E402
-
-# Ensure Python's temp module also stays inside this project
-CACHE_TMP_DIR.mkdir(parents=True, exist_ok=True)
-tempfile.tempdir = str(CACHE_TMP_DIR)
 
 # GitHub API endpoint + rate-limit-free HTML fallback for llama.cpp releases
 LLAMA_RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10"
@@ -42,16 +28,19 @@ LLAMA_RELEASES_HTML = "https://github.com/ggml-org/llama.cpp/releases"
 # Curated lightweight GGUF models hosted on Hugging Face.
 MODEL_PRESETS = {
     "qwen3.5-2b": {
+        "name": "Qwen3.5 2B",
         "repo": "unsloth/Qwen3.5-2B-GGUF",
         "filename": "Qwen3.5-2B-Q4_K_M.gguf",
         "description": "Smaller model with lower memory use (~1.28 GB download)",
     },
     "qwen3.5-4b": {
+        "name": "Qwen3.5 4B",
         "repo": "unsloth/Qwen3.5-4B-GGUF",
         "filename": "Qwen3.5-4B-Q4_K_M.gguf",
         "description": "Larger model with higher memory use (~2.74 GB download)",
     },
     "qwen3.5-0.8b": {
+        "name": "Qwen3.5 0.8B",
         "repo": "unsloth/Qwen3.5-0.8B-GGUF",
         "filename": "Qwen3.5-0.8B-Q8_0.gguf",
         "description": "Ultra-lightweight (~0.8 GB) for smallest footprint",
@@ -59,6 +48,8 @@ MODEL_PRESETS = {
 }
 
 USER_AGENT = "QuickMeaningFinder-Downloader/1.0"
+SETUP_MODEL_PRESETS = ("qwen3.5-2b", "qwen3.5-4b")
+DownloadProgress = Callable[[str, int, int], None]
 
 
 def fetch_text(url: str, accept: str = "text/html") -> str:
@@ -79,7 +70,14 @@ def fetch_json(url: str) -> dict | list:
     return json.loads(fetch_text(url, accept="application/json"))
 
 
-def download_file(url: str, destination: Path, force: bool = False) -> Path:
+def download_file(
+    url: str,
+    destination: Path,
+    force: bool = False,
+    *,
+    progress: DownloadProgress | None = None,
+    expected_header: bytes = b"",
+) -> Path:
     """
     Download `url` to `destination` safely.
 
@@ -101,6 +99,8 @@ def download_file(url: str, destination: Path, force: bool = False) -> Path:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
 
     try:
+        if progress is not None:
+            progress(destination.name, 0, 0)
         with urllib.request.urlopen(request, timeout=60) as response:
             total_header = response.headers.get("Content-Length")
             total_bytes = int(total_header) if total_header and total_header.isdigit() else 0
@@ -116,6 +116,9 @@ def download_file(url: str, destination: Path, force: bool = False) -> Path:
                     out_file.write(chunk)
                     downloaded += len(chunk)
 
+                    if progress is not None:
+                        progress(destination.name, downloaded, total_bytes)
+                        continue
                     done_mb = downloaded / (1024 * 1024)
                     if total_bytes > 0:
                         total_mb = total_bytes / (1024 * 1024)
@@ -128,8 +131,15 @@ def download_file(url: str, destination: Path, force: bool = False) -> Path:
                     else:
                         print(f"\r  -> {destination.name}: {done_mb:.1f} MB", end="", flush=True)
 
-        print()
-        shutil.move(str(temp_file), str(destination))
+        if not downloaded or (total_bytes and downloaded != total_bytes):
+            raise IOError(f"Incomplete download of {destination.name}.")
+        if expected_header:
+            with temp_file.open("rb") as contents:
+                if contents.read(len(expected_header)) != expected_header:
+                    raise ValueError(f"Downloaded {destination.name} is not a valid GGUF file.")
+        if progress is None:
+            print()
+        temp_file.replace(destination)
         return destination
 
     except Exception:
@@ -255,13 +265,21 @@ def resolve_backend(requested: str) -> str:
     return "cpu"
 
 
-def download_llama_server(force: bool = False, backend: str = "auto") -> Path:
+def download_llama_server(
+    force: bool = False,
+    backend: str = "auto",
+    *,
+    progress: DownloadProgress | None = None,
+    runtime_dir: Path | None = None,
+) -> Path:
     """Download and extract llama-server.exe + runtime DLLs into runtime/llama/."""
     chosen_backend = resolve_backend(backend)
-    server_exe = RUNTIME_DIR / "llama-server.exe"
-    has_cuda = (RUNTIME_DIR / "ggml-cuda.dll").exists()
+    if runtime_dir is None:
+        runtime_dir = RUNTIME_DIR
+    server_exe = runtime_dir / "llama-server.exe"
+    has_cuda = (runtime_dir / "ggml-cuda.dll").exists()
 
-    if server_exe.exists() and not force:
+    if server_exe.is_file() and not force:
         if chosen_backend == "cpu" or has_cuda:
             print(f"[skip] llama-server.exe already present at {server_exe}")
             return server_exe
@@ -299,24 +317,30 @@ def download_llama_server(force: bool = False, backend: str = "auto") -> Path:
     if cudart_asset:
         print(f"Selected CUDA runtime DLLs: {cudart_asset['name']}")
 
-    bin_zip = CACHE_TMP_DIR / bin_asset["name"]
-    download_file(bin_asset["browser_download_url"], bin_zip, force=True)
+    runtime_dir.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=runtime_dir.parent) as folder:
+        staging = Path(folder)
+        new_runtime = staging / "llama"
+        assets = (bin_asset, cudart_asset) if cudart_asset else (bin_asset,)
+        for asset in assets:
+            archive = staging / Path(asset["name"]).name
+            download_file(asset["browser_download_url"], archive, progress=progress)
+            print(f"[extract] Extracting {archive.name}")
+            extract_zip_flat_into(archive, new_runtime)
+            archive.unlink()
 
-    print(f"[extract] Extracting {bin_zip.name} -> {RUNTIME_DIR}")
-    extract_zip_flat_into(bin_zip, RUNTIME_DIR)
-    bin_zip.unlink(missing_ok=True)
+        if not (new_runtime / server_exe.name).is_file():
+            raise FileNotFoundError("The downloaded runtime does not contain llama-server.exe.")
 
-    if cudart_asset:
-        cudart_zip = CACHE_TMP_DIR / cudart_asset["name"]
-        download_file(cudart_asset["browser_download_url"], cudart_zip, force=True)
-        print(f"[extract] Extracting {cudart_zip.name} -> {RUNTIME_DIR}")
-        extract_zip_flat_into(cudart_zip, RUNTIME_DIR)
-        cudart_zip.unlink(missing_ok=True)
-
-    if not server_exe.exists():
-        raise FileNotFoundError(
-            f"Extraction finished, but {server_exe} was not found!"
-        )
+        previous_runtime = staging / "previous"
+        if runtime_dir.exists():
+            runtime_dir.rename(previous_runtime)
+        try:
+            new_runtime.rename(runtime_dir)
+        except OSError:
+            if previous_runtime.exists():
+                previous_runtime.rename(runtime_dir)
+            raise
 
     print(f"[ok] llama-server ready at: {server_exe}")
     return server_exe
@@ -333,12 +357,18 @@ def verify_hf_file_exists(repo: str, filename: str) -> None:
         )
 
 
-def download_model(preset_key: str, force: bool = False) -> Path:
-    """Download the selected GGUF model strictly into this project's `models/` folder."""
+def download_model(
+    preset_key: str,
+    force: bool = False,
+    *,
+    progress: DownloadProgress | None = None,
+    models_dir: Path | None = None,
+) -> Path:
+    """Download the selected GGUF model into the app's models folder."""
     preset = MODEL_PRESETS[preset_key]
     repo = preset["repo"]
     filename = preset["filename"]
-    dest = MODELS_DIR / filename
+    dest = (MODELS_DIR if models_dir is None else models_dir) / filename
 
     print(f"\n=== Step 2/2: Model ({preset_key}) ===")
     print(f"Repo: {repo}")
@@ -348,7 +378,7 @@ def download_model(preset_key: str, force: bool = False) -> Path:
         verify_hf_file_exists(repo, filename)
 
     url = f"https://huggingface.co/{repo}/resolve/main/{filename}"
-    download_file(url, dest, force=force)
+    download_file(url, dest, force=force, progress=progress, expected_header=b"GGUF")
     print(f"[ok] Model ready at: {dest}")
     return dest
 

@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import time
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -12,10 +11,10 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.config import AppConfig
-from src.single_instance import ShutdownSignal, SingleInstanceLock
+from src.single_instance import SingleInstanceLock
 
 
-def _stop_bundled_server() -> None:
+def stop_bundled_server(server_exe: Path) -> None:
     """Close any orphan running the exact bundled executable."""
     command = """
 $ErrorActionPreference = 'Stop'
@@ -34,9 +33,10 @@ foreach ($server in (Get-Process -Name llama-server -ErrorAction SilentlyContinu
 }
 exit 0
 """
-    env = dict(os.environ, QMF_BUNDLED_SERVER=str(AppConfig().server_exe.resolve()))
+    env = dict(os.environ, QMF_BUNDLED_SERVER=str(server_exe.resolve()))
+    powershell = Path(os.environ["SystemRoot"]) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
     subprocess.run(
-        ["powershell", "-NoProfile", "-Command", command],
+        [str(powershell), "-NoProfile", "-NonInteractive", "-Command", command],
         env=env, creationflags=subprocess.CREATE_NO_WINDOW, check=True,
     )
 
@@ -45,15 +45,11 @@ def main() -> int:
     # Holding the same lock as the app prevents a new launch during cleanup.
     # A stale PID is only metadata. It never identifies a process to kill.
     lock = SingleInstanceLock(AppConfig().pid_path)
-    deadline = time.monotonic() + 12
     try:
-        while not lock.acquire():
-            ShutdownSignal.trigger()
-            if time.monotonic() >= deadline:
-                print("[error] The app still holds its lock. Try Exit from the tray.", file=sys.stderr)
-                return 1
-            time.sleep(0.15)
-        _stop_bundled_server()
+        if not lock.acquire_after_shutdown():
+            print("[error] The app still holds its lock. Try Exit from the tray.", file=sys.stderr)
+            return 1
+        stop_bundled_server(AppConfig().server_exe)
         print("[ok] Quick Meaning Finder is stopped.")
         return 0
     except (OSError, subprocess.CalledProcessError) as err:

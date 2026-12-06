@@ -6,6 +6,7 @@ __pycache__/
 
 # Local caches & temporary files (kept on D: instead of C:)
 .cache/
+dist/
 *.tmp
 *.part
 
@@ -30,3 +31,5 @@ config.json
 .idea/
 Thumbs.db
 Desktop.ini
+
+Ideas

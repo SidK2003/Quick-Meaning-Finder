@@ -238,6 +238,9 @@ class MeaningPopupManager:
         """Hide the floating quick-search button if it is visible."""
         self._ui_queue.put(("hide_float",))
 
+    def post_close_card(self, request_id: int) -> None:
+        self._ui_queue.put(("close_card", request_id))
+
     def post_dismiss_on_input(self, clicked_window: int | None = None) -> bool:
         """Dismiss the open card on a key press or a click outside it."""
         popup = self._popup
@@ -274,6 +277,11 @@ class MeaningPopupManager:
                     _, popup = event
                     if popup is self._popup:
                         self.close_popup()
+
+                elif kind == "close_card":
+                    _, req_id = event
+                    if req_id == self._current_request_id:
+                        self._destroy_popup()
 
                 elif kind == "open_card":
                     _, req_id, term, x, y, status = event

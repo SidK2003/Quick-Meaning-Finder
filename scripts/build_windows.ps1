@@ -1,0 +1,23 @@
+param([string]$Python = "python")
+
+$ErrorActionPreference = "Stop"
+Push-Location (Split-Path -Parent $PSScriptRoot)
+try {
+    New-Item -ItemType Directory -Force -Path .cache/pyinstaller, .cache/tmp | Out-Null
+    $env:PYINSTALLER_CONFIG_DIR = Join-Path $PWD '.cache/pyinstaller'
+    $env:TEMP = Join-Path $PWD '.cache/tmp'
+    $env:TMP = $env:TEMP
+
+    $Icon = Join-Path $env:PYINSTALLER_CONFIG_DIR 'QuickMeaningFinder.ico'
+    & $Python -c 'import sys; from src.tray import _create_tray_image; _create_tray_image().save(sys.argv[1])' $Icon
+    if ($LASTEXITCODE -ne 0) { throw "Could not create the application icon." }
+
+    & $Python -m PyInstaller --noconfirm --clean --onefile --windowed `
+        --name QuickMeaningFinder --icon $Icon --paths . `
+        --hidden-import pystray._win32 `
+        --specpath .cache/pyinstaller --workpath .cache/pyinstaller/build `
+        --distpath dist scripts/windows_app.py
+    if ($LASTEXITCODE -ne 0) { throw "The Windows executable build failed." }
+} finally {
+    Pop-Location
+}

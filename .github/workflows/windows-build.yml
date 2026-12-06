@@ -1,0 +1,59 @@
+name: Build Windows executable
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: x64
+          cache: pip
+          cache-dependency-path: 'requirements*.txt'
+      - name: Install build dependencies
+        run: python -m pip install -r requirements-build.txt
+      - name: Build the executable
+        run: .\scripts\build_windows.ps1
+      - name: Check standalone startup with a clean profile
+        run: |
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'qmf-smoke-profile'
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+          $Executable = (Resolve-Path 'dist/QuickMeaningFinder.exe').Path
+          $Process = Start-Process -FilePath $Executable -ArgumentList '--autostart' -WindowStyle Hidden -PassThru
+          if (-not $Process.WaitForExit(30000)) {
+              $Process.Kill()
+              throw 'The standalone executable did not finish startup.'
+          }
+          if ($Process.ExitCode -ne 0 -or (Test-Path (Join-Path $env:LOCALAPPDATA 'QuickMeaningFinder'))) {
+              throw "The standalone executable failed startup (exit code $($Process.ExitCode))."
+          }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: QuickMeaningFinder-Windows-x64
+          path: dist/QuickMeaningFinder.exe
+          if-no-files-found: error
+
+  draft-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: QuickMeaningFinder-Windows-x64
+      - name: Attach the executable to a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: gh release create "$RELEASE_TAG" QuickMeaningFinder.exe --draft --verify-tag --generate-notes --repo "$GITHUB_REPOSITORY"

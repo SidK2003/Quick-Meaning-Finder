@@ -11,6 +11,9 @@ import hashlib
 import os
 from pathlib import Path
 import threading
+import time
+
+from .config import APP_ROOT
 
 
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -35,7 +38,7 @@ kernel32.WaitForSingleObject.restype = wintypes.DWORD
 class SingleInstanceLock:
     """Acquires a Windows Mutex so only one Quick Meaning Finder runs at a time."""
 
-    def __init__(self, pid_path: Path, mutex_name: str = "Local\\QuickMeaningFinder_SingleInstance") -> None:
+    def __init__(self, pid_path: Path | None, mutex_name: str = "Local\\QuickMeaningFinder_SingleInstance") -> None:
         self.pid_path = pid_path
         self.mutex_name = mutex_name
         self._handle: wintypes.HANDLE | None = None
@@ -55,8 +58,14 @@ class SingleInstanceLock:
             return False
 
         self._handle = handle
-        self.pid_path.parent.mkdir(parents=True, exist_ok=True)
-        self.pid_path.write_text(str(os.getpid()), encoding="utf-8")
+        if self.pid_path is not None:
+            try:
+                self.pid_path.parent.mkdir(parents=True, exist_ok=True)
+                self.pid_path.write_text(str(os.getpid()), encoding="utf-8")
+            except OSError:
+                kernel32.CloseHandle(handle)
+                self._handle = None
+                raise
         return True
 
     def release(self) -> None:
@@ -64,7 +73,7 @@ class SingleInstanceLock:
         if self._handle is None:
             return
         try:
-            if self.pid_path.exists():
+            if self.pid_path is not None:
                 self.pid_path.unlink(missing_ok=True)
         except OSError:
             pass
@@ -76,11 +85,21 @@ class SingleInstanceLock:
                 pass
             self._handle = None
 
+    def acquire_after_shutdown(self, timeout: float = 12.0) -> bool:
+        """Request a graceful exit while waiting to take the app's lock."""
+        deadline = time.monotonic() + timeout
+        while not self.acquire():
+            ShutdownSignal.trigger()
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.15)
+        return True
+
 
 class ShutdownSignal:
     """Named Win32 event allowing `end.bat` to request a graceful app exit."""
 
-    _project = os.path.normcase(str(Path(__file__).resolve().parents[1]))
+    _project = os.path.normcase(str(APP_ROOT.resolve()))
     _project_id = hashlib.sha256(os.fsencode(_project)).hexdigest()[:20]
     DEFAULT_NAME = f"Local\\QuickMeaningFinder_ShutdownEvent_{_project_id}"
 

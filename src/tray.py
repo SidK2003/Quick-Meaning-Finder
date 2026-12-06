@@ -16,6 +16,8 @@ from typing import Callable
 from PIL import Image, ImageDraw
 import pystray
 
+from scripts.download_llm import MODEL_PRESETS, SETUP_MODEL_PRESETS
+
 
 def _format_bytes(size: int) -> str:
     if size < 1024:
@@ -65,7 +67,7 @@ class TrayController:
         on_select_paused: Callable[[], None],
         is_gpu_mode: Callable[[], bool],
         on_toggle_gpu_mode: Callable[[], None],
-        model_name: str,
+        get_model_name: Callable[[], str],
         is_model_loaded: Callable[[], bool],
         on_unload_vram: Callable[[], None],
         get_cache_size: Callable[[], int],
@@ -77,6 +79,8 @@ class TrayController:
         is_autostart_enabled: Callable[[], bool] | None = None,
         on_toggle_autostart: Callable[[], None] | None = None,
         is_instant_explain_enabled: Callable[[], bool] | None = None,
+        on_select_model: Callable[[str], None] | None = None,
+        get_model_switch_status: Callable[[], str | None] | None = None,
     ) -> None:
         self._is_auto_float_enabled = is_auto_float_enabled
         self._on_select_float_button = on_select_float_button
@@ -84,7 +88,7 @@ class TrayController:
         self._on_select_paused = on_select_paused
         self._is_gpu_mode = is_gpu_mode
         self._on_toggle_gpu_mode = on_toggle_gpu_mode
-        self._model_name = model_name.replace("&", "&&")  # Escape Win32 menu mnemonics.
+        self._get_model_name = get_model_name
         self._is_model_loaded = is_model_loaded
         self._on_unload_vram = on_unload_vram
         self._get_cache_size = get_cache_size
@@ -96,6 +100,8 @@ class TrayController:
         self._is_autostart_enabled = is_autostart_enabled or (lambda: False)
         self._on_toggle_autostart = on_toggle_autostart
         self._is_instant_explain_enabled = is_instant_explain_enabled or (lambda: False)
+        self._on_select_model = on_select_model
+        self._get_model_switch_status = get_model_switch_status or (lambda: None)
 
         self._icon: pystray.Icon | None = None
         self._ready_event = threading.Event()
@@ -112,7 +118,13 @@ class TrayController:
                 None,
                 enabled=False,
             ),
-            pystray.MenuItem(f"Configured model: {self._model_name}", None, enabled=False),
+            pystray.MenuItem(self._configured_model_label, None, enabled=False),
+            pystray.MenuItem(
+                lambda _item: self._get_model_switch_status() or "Switch Model",
+                pystray.Menu(*(self._model_choice(key) for key in SETUP_MODEL_PRESETS)),
+                enabled=lambda _item: self._on_select_model is not None
+                and self._get_model_switch_status() is None,
+            ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(
                 'Show "Explain" Button on Select',
@@ -186,6 +198,25 @@ class TrayController:
         )
         self._icon.run_detached(setup=self._on_icon_setup)
 
+    def _model_choice(self, key: str) -> pystray.MenuItem:
+        preset = MODEL_PRESETS[key]
+
+        def select(_icon, _item) -> None:
+            if self._on_select_model is not None:
+                self._on_select_model(key)
+
+        return pystray.MenuItem(
+            preset["name"],
+            select,
+            checked=lambda _item: preset["filename"].casefold()
+            == self._get_model_name().casefold(),
+            radio=True,
+        )
+
+    def _configured_model_label(self, _item) -> str:
+        name = self._get_model_name().replace("&", "&&")  # Escape Win32 menu mnemonics.
+        return f"Configured model: {name}"
+
     def _on_icon_setup(self, icon: pystray.Icon) -> None:
         """Called by pystray once the Win32 notification icon handle is registered."""
         icon.visible = True
@@ -225,10 +256,10 @@ class TrayController:
 
     def _status_header_label(self, _item) -> str:
         if not self._is_auto_float_enabled():
-            return "Quick Meaning Finder — Paused (Hotkey Only)"
+            return "Quick Meaning Finder : Paused (Hotkey Only)"
         if self._is_instant_explain_enabled():
-            return "Quick Meaning Finder — Instant Explain ON"
-        return "Quick Meaning Finder — Floating Button Active"
+            return "Quick Meaning Finder : Instant Explain ON"
+        return "Quick Meaning Finder : Floating Button Active"
 
     def stop(self) -> None:
         """Remove the tray icon cleanly on shutdown."""

@@ -18,31 +18,54 @@ Phase 3 adds daily-driver polish:
 # (Note: If you open Settings from the system tray to create `data/config.json`,
 # values in `data/config.json` take priority and persist across restarts.)
 # ==============================================================================
-IDLE_UNLOAD_SECONDS = 180      # Unload model from GPU VRAM after 3 minutes of idle time (0 = stay loaded)
-HOTKEY = "Ctrl+Shift+Space"    # Manual shortcut to explain highlighted text anytime
-AUTO_FLOAT_BUTTON = True       # Show the floating "Explain" button automatically after highlighting text
-INSTANT_EXPLAIN_MODE = False    # Skip the "Explain" button and open explanations directly on selection
-FLOAT_BUTTON_TIMEOUT_MS = 3500 # Auto-hide the floating button after 3.5 seconds if ignored
-REQUIRE_IBEAM_CURSOR = True    # Only trigger auto-button when cursor looks like text selection (IDC_IBEAM)
-CACHE_ENABLED = True           # Cache valid answers in data/cache.db for < 5 ms repeat lookups
-GPU_LAYERS = 99                # 99 = Eco-GPU on your RTX 4070 Super, 0 = CPU-only (0 MB VRAM)
-CONTEXT_SIZE = 2048            # Small context keeps active VRAM lean (~1.8-2.2 GB)
+IDLE_UNLOAD_SECONDS = (
+    60  # Unload the model after 60 seconds of idle time (0 = stay loaded)
+)
+HOTKEY = "Ctrl+Shift+Space"  # Manual shortcut to explain highlighted text anytime
+AUTO_FLOAT_BUTTON = (
+    True  # Show the floating "Explain" button automatically after highlighting text
+)
+INSTANT_EXPLAIN_MODE = (
+    False  # Skip the "Explain" button and open explanations directly on selection
+)
+FLOAT_BUTTON_TIMEOUT_MS = (
+    3500  # Auto-hide the floating button after 3.5 seconds if ignored
+)
+REQUIRE_IBEAM_CURSOR = (
+    True  # Only trigger auto-button when cursor looks like text selection (IDC_IBEAM)
+)
+CACHE_ENABLED = True  # Cache valid answers in data/cache.db for < 5 ms repeat lookups
+GPU_LAYERS = 99  # 99 = Eco-GPU on your RTX 4070 Super, 0 = CPU-only (0 MB VRAM)
+CONTEXT_SIZE = 2048  # Small context keeps active VRAM lean (~1.8-2.2 GB)
 MODEL_PATH = "models/Qwen3.5-2B-Q4_K_M.gguf"
 # ==============================================================================
 
 import argparse
 import atexit
 import ctypes
+from dataclasses import replace
 import os
 from pathlib import Path
 import signal
+import subprocess
 import sys
 import threading
+
+from scripts.download_llm import MODEL_PRESETS, download_model
 
 from .autostart import is_autostart_enabled, set_autostart
 from .cache_db import DefinitionCache
 from .capture import capture_selected_text, get_cursor_pos, is_meaningful_selection
-from .config import USER_CONFIG_FILE, load_config, save_user_config
+from .config import (
+    APP_ROOT,
+    IS_FROZEN,
+    MODELS_DIR,
+    REGISTERED_INSTALL_FOLDER,
+    USER_CONFIG_FILE,
+    load_config,
+    save_user_config,
+    update_user_config,
+)
 from .gpu_check import detect_nvidia_gpu, has_cuda_backend
 from .hotkey import GlobalHotkeyListener
 from .llm_client import LlamaClient
@@ -79,17 +102,27 @@ class QuickMeaningApp:
         # Automatic GPU check with clean fallback to CPU mode if needed
         self._gpu_status = detect_nvidia_gpu()
         self._cuda_backend_available = has_cuda_backend(self.config.server_exe)
-        self._can_use_gpu = self._gpu_status.has_nvidia_gpu and self._cuda_backend_available
+        self._can_use_gpu = (
+            self._gpu_status.has_nvidia_gpu and self._cuda_backend_available
+        )
         self._gpu_fallback_notice: str | None = None
 
         if self.config.gpu_layers > 0 and not self._can_use_gpu:
             self.config.gpu_layers = 0
             if not self._gpu_status.has_nvidia_gpu:
-                self._gpu_fallback_notice = "No compatible NVIDIA GPU found — running in CPU mode"
+                self._gpu_fallback_notice = (
+                    "No compatible NVIDIA GPU found — running in CPU mode"
+                )
             else:
-                self._gpu_fallback_notice = "CUDA backend not found in runtime — running in CPU mode"
+                self._gpu_fallback_notice = (
+                    "CUDA backend not found in runtime — running in CPU mode"
+                )
 
-        self.cache = DefinitionCache(self.config.cache_path) if self.config.cache_enabled else None
+        self.cache = (
+            DefinitionCache(self.config.cache_path)
+            if self.config.cache_enabled
+            else None
+        )
         self.tray: TrayController | None = None
         self.server = LlamaServerManager(
             self.config,
@@ -102,7 +135,9 @@ class QuickMeaningApp:
         self._request_counter = 0
         self._cancel_event: threading.Event | None = None
         self._shutdown_lock = threading.Lock()
+        self._model_lock = threading.Lock()
         self._is_shutting_down = False
+        self._model_switch_status: str | None = None
 
         self.popup = MeaningPopupManager(
             on_close_request=self._cancel_active_stream,
@@ -131,7 +166,7 @@ class QuickMeaningApp:
                 on_select_paused=lambda: self._set_selection_mode("paused"),
                 is_gpu_mode=lambda: self.config.gpu_layers > 0,
                 on_toggle_gpu_mode=self._toggle_gpu_mode,
-                model_name=self.config.model_path.name,
+                get_model_name=lambda: self.config.model_path.name,
                 is_model_loaded=self.server.is_running,
                 on_unload_vram=lambda: self.server.unload("tray manual unload"),
                 get_cache_size=lambda: self.cache.size_bytes() if self.cache else 0,
@@ -143,6 +178,8 @@ class QuickMeaningApp:
                 is_autostart_enabled=is_autostart_enabled,
                 on_toggle_autostart=self._toggle_autostart,
                 is_instant_explain_enabled=lambda: self._instant_explain_enabled,
+                on_select_model=self._switch_model,
+                get_model_switch_status=lambda: self._model_switch_status,
             )
 
     def start(self, test_term: str | None = None) -> None:
@@ -160,18 +197,28 @@ class QuickMeaningApp:
 
         print("=" * 64)
         print("Quick Meaning Finder — Running")
-        print(f"  Auto Selection    : {'ON' if self._auto_float_enabled else 'PAUSED'} "
-              f"(IBEAM filter={'ON' if self.config.require_ibeam_cursor else 'OFF'})")
-        print(f"  Instant Explain    : {'ON (direct popup)' if self._instant_explain_enabled else 'OFF (floating Explain button)'}")
-        print(f"  Manual Hotkey     : {self.config.hotkey if hotkey_active else 'DISABLED (conflict)'}")
-        print(f"  SQLite Cache      : {'ON' if self.cache else 'OFF'} "
-              f"({self.cache.count() if self.cache else 0} saved)")
+        print(
+            f"  Auto Selection    : {'ON' if self._auto_float_enabled else 'PAUSED'} "
+            f"(IBEAM filter={'ON' if self.config.require_ibeam_cursor else 'OFF'})"
+        )
+        print(
+            f"  Instant Explain    : {'ON (direct popup)' if self._instant_explain_enabled else 'OFF (floating Explain button)'}"
+        )
+        print(
+            f"  Manual Hotkey     : {self.config.hotkey if hotkey_active else 'DISABLED (conflict)'}"
+        )
+        print(
+            f"  SQLite Cache      : {'ON' if self.cache else 'OFF'} "
+            f"({self.cache.count() if self.cache else 0} saved)"
+        )
         print(f"  Model             : {self.config.model_path.name}")
         if self._gpu_fallback_notice:
             print(f"  Compute Mode      : CPU-only ({self._gpu_fallback_notice})")
         elif self.config.gpu_layers > 0:
             gpu_label = self._gpu_status.gpu_name or "NVIDIA GPU"
-            print(f"  Compute Mode      : Eco-GPU ({gpu_label}, ngl={self.config.gpu_layers})")
+            print(
+                f"  Compute Mode      : Eco-GPU ({gpu_label}, ngl={self.config.gpu_layers})"
+            )
         else:
             print("  Compute Mode      : CPU-only (0 MB VRAM)")
         print(f"  Idle VRAM Unload  : {self.config.idle_unload_seconds}s")
@@ -179,7 +226,11 @@ class QuickMeaningApp:
         print("  System Tray       : Right-click tray icon for controls & exit.")
         print("=" * 64)
 
-        if self.tray is not None and self.config.tray_notifications and self._notify_on_start:
+        if (
+            self.tray is not None
+            and self.config.tray_notifications
+            and self._notify_on_start
+        ):
             self.tray.notify(self._build_startup_notification())
 
         if test_term:
@@ -222,7 +273,7 @@ class QuickMeaningApp:
             gpu_label = self._gpu_status.gpu_name or "GPU"
             if self.config.idle_unload_seconds > 0:
                 return (
-                    f"Running on GPU ({gpu_label}) — auto-unloads after "
+                    f"Running on GPU ({gpu_label}) & auto-unloads after "
                     f"{self.config.idle_unload_seconds}s idle to free VRAM."
                 )
             return f"Ready in system tray — running on GPU ({gpu_label})."
@@ -259,7 +310,9 @@ class QuickMeaningApp:
         elif mode == "paused":
             self._auto_float_enabled = False
             self.popup.post_hide_float_button()
-            print(f"[tray] Selection mode: Paused (hotkey {self.config.hotkey} still active).")
+            print(
+                f"[tray] Selection mode: Paused (hotkey {self.config.hotkey} still active)."
+            )
             if self.tray is not None and self.config.tray_notifications:
                 self.tray.notify(
                     f"Auto-selection paused — highlight text and press {self.config.hotkey} anytime."
@@ -270,7 +323,7 @@ class QuickMeaningApp:
         self.config.auto_float_button = self._auto_float_enabled
         self.config.instant_explain_mode = self._instant_explain_enabled
         if USER_CONFIG_FILE.exists():
-            save_user_config(self.config)
+            self._save_settings()
 
     def _toggle_gpu_mode(self) -> None:
         if not self._can_use_gpu:
@@ -283,7 +336,7 @@ class QuickMeaningApp:
         print(f"[tray] Switching compute mode to {mode_label}...")
         self.server.unload("compute mode switched")
         if USER_CONFIG_FILE.exists():
-            save_user_config(self.config)
+            self._save_settings()
 
     def _toggle_autostart(self) -> None:
         new_state = not is_autostart_enabled()
@@ -297,7 +350,9 @@ class QuickMeaningApp:
         print(f"[tray] Windows Auto-Start {'ENABLED' if new_state else 'DISABLED'}.")
         if self.tray is not None and self.config.tray_notifications:
             if new_state:
-                self.tray.notify("Windows Auto-Start enabled (starts quietly in tray on boot).")
+                self.tray.notify(
+                    "Windows Auto-Start enabled (starts quietly in tray on boot)."
+                )
             else:
                 self.tray.notify("Windows Auto-Start disabled.")
 
@@ -308,8 +363,81 @@ class QuickMeaningApp:
 
     def _open_user_settings(self) -> None:
         if not USER_CONFIG_FILE.exists():
-            save_user_config(self.config)
+            self._save_settings()
         os.startfile(str(USER_CONFIG_FILE))
+
+    def _save_settings(self) -> None:
+        with self._model_lock:
+            save_user_config(self.config)
+
+    def _switch_model(self, preset: str) -> None:
+        model = MODEL_PRESETS[preset]
+        model_path = MODELS_DIR / model["filename"]
+        with self._shutdown_lock:
+            if (
+                self._is_shutting_down
+                or self._model_switch_status is not None
+                or model_path == self.config.model_path
+            ):
+                return
+            self._model_switch_status = f"Preparing {model['name']}…"
+        self._refresh_tray()
+        threading.Thread(
+            target=self._prepare_model_switch,
+            args=(preset, model_path),
+            name="ModelSwitch",
+            daemon=True,
+        ).start()
+
+    def _prepare_model_switch(self, preset: str, model_path: Path) -> None:
+        name = MODEL_PRESETS[preset]["name"]
+
+        def report(_filename: str, downloaded: int, total: int) -> None:
+            if self._is_shutting_down:
+                raise InterruptedError("The app is closing.")
+            if total:
+                progress = f"{min(100, downloaded * 20 // total * 5)}%"
+            else:
+                progress = f"{downloaded // 25_000_000 * 25} MB"
+            status = f"Downloading {name} ({progress})"
+            if status != self._model_switch_status:
+                self._model_switch_status = status
+                self._refresh_tray()
+
+        try:
+            candidate = replace(self.config, model_path=model_path)
+            if not candidate.has_model():
+                if self.tray is not None and self.config.tray_notifications:
+                    self.tray.notify(
+                        f"Downloading {name} in the background. Check the tray menu for progress."
+                    )
+                download_model(preset, force=True, progress=report)
+                if not candidate.has_model():
+                    raise OSError(
+                        f"The downloaded model could not be read at {model_path}."
+                    )
+            with self._model_lock, self._shutdown_lock:
+                if self._is_shutting_down:
+                    return
+                with self._stream_lock:
+                    if self._cancel_event is not None:
+                        self._cancel_event.set()
+                        self.popup.post_close_card(self._request_counter)
+                self.server.unload("model switched")
+                update_user_config(
+                    {"model_path": model_path.relative_to(APP_ROOT).as_posix()}
+                )
+                self.config.model_path = model_path
+        except Exception as error:
+            if not self._is_shutting_down:
+                print(f"[model] Could not switch to {name}: {error}")
+                if self.tray is not None:
+                    self.tray.notify(
+                        f"Could not switch to {name}. Your current model is still active."
+                    )
+        finally:
+            self._model_switch_status = None
+            self._refresh_tray()
 
     # -----------------------------------------------------------------------
     # Lookup, streaming, and cache orchestration
@@ -336,7 +464,9 @@ class QuickMeaningApp:
     ) -> None:
         if not self._auto_float_enabled:
             return
-        selected_text, skip_reason = capture_selected_text(self.config.excluded_processes)
+        selected_text, skip_reason = capture_selected_text(
+            self.config.excluded_processes
+        )
         if not self._auto_float_enabled or skip_reason or not selected_text:
             return
         if not is_meaningful_selection(selected_text):
@@ -356,7 +486,9 @@ class QuickMeaningApp:
             return
         self.popup.post_hide_float_button()
         x, y = get_cursor_pos()
-        selected_text, skip_reason = capture_selected_text(self.config.excluded_processes)
+        selected_text, skip_reason = capture_selected_text(
+            self.config.excluded_processes
+        )
 
         if skip_reason == "fullscreen_app":
             print("[capture] Skipped: fullscreen app active.")
@@ -411,7 +543,9 @@ class QuickMeaningApp:
         bypass_cache: bool = False,
     ) -> None:
         """Check SQLite cache first; on miss, wake/query llama-server and cache result."""
-        model_name = self.config.model_path.name
+        with self._model_lock:
+            model_path = self.config.model_path
+        model_name = model_path.name
 
         try:
             # 1. Fast SQLite cache path (does NOT wake llama-server or use VRAM!)
@@ -426,9 +560,12 @@ class QuickMeaningApp:
                     return
 
             # 2. Cache miss (or Retry) -> ensure local LLM server is awake
-            self.server.ensure_running(
-                status_callback=lambda msg: self.popup.post_status(req_id, msg)
-            )
+            with self._model_lock:
+                if cancel_event.is_set() or model_path != self.config.model_path:
+                    return
+                self.server.ensure_running(
+                    status_callback=lambda msg: self.popup.post_status(req_id, msg)
+                )
             if cancel_event.is_set():
                 return
 
@@ -438,7 +575,9 @@ class QuickMeaningApp:
 
             collected: list[str] = []
             with self.server.use():
-                for token in self.client.stream_explanation(term, cancel_event=cancel_event):
+                for token in self.client.stream_explanation(
+                    term, cancel_event=cancel_event
+                ):
                     if cancel_event.is_set():
                         return
                     collected.append(token)
@@ -471,6 +610,15 @@ def _ensure_stdio_for_background(log_path: Path) -> None:
         pass
 
 
+def _launch_process(command: list[str], folder: Path) -> None:
+    subprocess.Popen(
+        command,
+        cwd=folder,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+        env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"} if IS_FROZEN else None,
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Quick Meaning Finder")
     parser.add_argument(
@@ -496,10 +644,19 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    cfg_preview = load_config()
-    _ensure_stdio_for_background(cfg_preview.app_log_path)
+    cfg_preview = load_config(prepare_environment=not IS_FROZEN)
+    has_saved_settings = USER_CONFIG_FILE.is_file()
+    needs_setup = IS_FROZEN and not (
+        has_saved_settings
+        and cfg_preview.server_exe.is_file()
+        and cfg_preview.has_model()
+    )
+    # A leftover registry entry is not enough to treat an incomplete installation as configured.
+    choose_folder = needs_setup and not has_saved_settings
+    if needs_setup and args.autostart:
+        return 0
 
-    instance_lock = SingleInstanceLock(cfg_preview.pid_path)
+    instance_lock = SingleInstanceLock(None if choose_folder else cfg_preview.pid_path)
     if not instance_lock.acquire():
         msg = "Quick Meaning Finder is already running in your system tray."
         print(msg)
@@ -511,6 +668,47 @@ def main() -> int:
                 0x00000040,  # MB_ICONINFORMATION | MB_OK
             )
         return 0
+
+    atexit.register(instance_lock.release)
+    if not choose_folder:
+        _ensure_stdio_for_background(cfg_preview.app_log_path)
+
+    if REGISTERED_INSTALL_FOLDER is not None and has_saved_settings:
+        from .install_location import (
+            EXECUTABLE_NAME,
+            UNINSTALLER_NAME,
+            install_executable,
+        )
+
+        uninstaller = REGISTERED_INSTALL_FOLDER / UNINSTALLER_NAME
+        running_executable = Path(sys.executable).resolve()
+        installed_executable = (REGISTERED_INSTALL_FOLDER / EXECUTABLE_NAME).resolve()
+        refresh_uninstaller = (
+            not args.autostart and running_executable != installed_executable
+        )
+        if refresh_uninstaller or not uninstaller.exists():
+            try:
+                install_executable(
+                    running_executable,
+                    uninstaller,
+                    replace_existing=refresh_uninstaller,
+                )
+            except OSError as error:
+                print(f"Could not update {UNINSTALLER_NAME}: {error}")
+
+    if needs_setup:
+        from .first_run import run_first_setup
+
+        folder = run_first_setup(cfg_preview, choose_folder=choose_folder)
+        if folder is None:
+            instance_lock.release()
+            return 0
+        if choose_folder:
+            from .install_location import EXECUTABLE_NAME
+
+            instance_lock.release()
+            _launch_process([str(folder / EXECUTABLE_NAME), *sys.argv[1:]], folder)
+            return 0
 
     shutdown_signal = ShutdownSignal()
     shutdown_signal.create()
@@ -534,7 +732,6 @@ def main() -> int:
     def _cleanup() -> None:
         shutdown_signal.close()
         app.shutdown()
-        instance_lock.release()
 
     atexit.register(_cleanup)
 
