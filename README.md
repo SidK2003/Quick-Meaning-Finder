@@ -2,9 +2,11 @@
 
 Quick Meaning Finder is a Windows tray app that explains selected text in plain English in a popup. It uses a local `llama-server` and saves explanations in `data/cache.db` for repeat lookups.
 
+[**Download for Windows**](https://github.com/SidK2003/Quick-Meaning-Finder/releases)
+
 ![Quick Meaning Finder demo](assets/workingdemo.gif)
 
-[**Download for Windows**](https://github.com/SidK2003/Quick-Meaning-Finder/releases)
+
 
 Find meaning of a word, a phrase or a sentence in one click without breaking your flow or changing your screen.
 
