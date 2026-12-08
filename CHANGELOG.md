@@ -12,6 +12,4 @@
 
 For a fresh install on 64-bit Windows 10 or 11, download `installQMF.exe` from the release assets and run it. Setup downloads the local engine and the model you choose. The dictionary is included with the installer.
 
-For an existing installation, exit Quick Meaning Finder from the system tray. Copy `installQMF.exe` into your installation folder as `QuickMeaningFinder.exe`, replacing the previous executable. Open `QuickMeaningFinder.exe` to start the app.
-
 See the [README](README.md) for shortcuts, settings, and source setup. [Dictionary attribution and licenses](assets/wordnet/NOTICE.txt)
