@@ -10,7 +10,7 @@ Phase 3 adds daily-driver polish:
 - Windows system tray icon with Pause/Resume, Manual Unload VRAM, CPU vs Eco-GPU
   toggle, Cache Clear, Settings opener, and clean Exit
 - Single-instance lock (`Local\\QuickMeaningFinder_SingleInstance`)
-- Retry button inside the popup to bypass cache and generate fresh wording
+- Offline dictionary lookup and a Retry with AI button for a fresh explanation
 """
 
 # ==============================================================================
@@ -22,6 +22,7 @@ IDLE_UNLOAD_SECONDS = (
     60  # Unload the model after 60 seconds of idle time (0 = stay loaded)
 )
 HOTKEY = "Ctrl+Shift+Space"  # Manual shortcut to explain highlighted text anytime
+INSTANT_EXPLAIN_HOTKEY = "Ctrl+Alt+Shift+Space"
 AUTO_FLOAT_BUTTON = (
     True  # Show the floating "Explain" button automatically after highlighting text
 )
@@ -66,6 +67,7 @@ from .config import (
     save_user_config,
     update_user_config,
 )
+from .dictionary import lookup_definition
 from .gpu_check import detect_nvidia_gpu, has_cuda_backend
 from .hotkey import GlobalHotkeyListener
 from .llm_client import LlamaClient
@@ -98,6 +100,7 @@ class QuickMeaningApp:
         self._notify_on_start = notify_on_start
         self._auto_float_enabled = self.config.auto_float_button
         self._instant_explain_enabled = self.config.instant_explain_mode
+        self._mode_before_instant = "float_button"
 
         # Automatic GPU check with clean fallback to CPU mode if needed
         self._gpu_status = detect_nvidia_gpu()
@@ -149,6 +152,7 @@ class QuickMeaningApp:
             hotkey_str=self.config.hotkey,
             callback=self._on_hotkey_triggered,
             on_key_down=self.popup.post_dismiss_on_input,
+            additional_hotkey=(INSTANT_EXPLAIN_HOTKEY, self._toggle_instant_explain),
         )
         self.mouse_monitor = MouseSelectionMonitor(
             on_selection_candidate=self._on_selection_candidate,
@@ -299,6 +303,8 @@ class QuickMeaningApp:
             if self.tray is not None and self.config.tray_notifications:
                 self.tray.notify("Floating 'Explain' button enabled on text selection.")
         elif mode == "instant":
+            if not (self._auto_float_enabled and self._instant_explain_enabled):
+                self._mode_before_instant = "float_button" if self._auto_float_enabled else "paused"
             self._auto_float_enabled = True
             self._instant_explain_enabled = True
             self.popup.post_hide_float_button()
@@ -324,6 +330,11 @@ class QuickMeaningApp:
         self.config.instant_explain_mode = self._instant_explain_enabled
         if USER_CONFIG_FILE.exists():
             self._save_settings()
+
+    def _toggle_instant_explain(self) -> None:
+        enabled = self._auto_float_enabled and self._instant_explain_enabled
+        self._set_selection_mode(self._mode_before_instant if enabled else "instant")
+        self._refresh_tray()
 
     def _toggle_gpu_mode(self) -> None:
         if not self._can_use_gpu:
@@ -513,14 +524,14 @@ class QuickMeaningApp:
         self._start_lookup(selected_text, x, y)
 
     def _handle_retry_request(self, term: str) -> None:
-        """Bypass cache and stream a fresh explanation from the local LLM."""
+        """Bypass both local lookups and generate a fresh AI explanation."""
         req_id, cancel_event = self._next_request()
-        self.popup.post_switch_request(req_id, status="Retrying...")
+        self.popup.post_switch_request(req_id, status="Retrying with AI...")
 
         threading.Thread(
             target=self._run_stream_worker,
             args=(req_id, term, cancel_event),
-            kwargs={"bypass_cache": True},
+            kwargs={"retry_with_ai": True},
             daemon=True,
         ).start()
 
@@ -540,26 +551,31 @@ class QuickMeaningApp:
         term: str,
         cancel_event: threading.Event,
         *,
-        bypass_cache: bool = False,
+        retry_with_ai: bool = False,
     ) -> None:
-        """Check SQLite cache first; on miss, wake/query llama-server and cache result."""
-        with self._model_lock:
-            model_path = self.config.model_path
-        model_name = model_path.name
-
+        """Check the dictionary and AI cache before starting the local model."""
         try:
-            # 1. Fast SQLite cache path (does NOT wake llama-server or use VRAM!)
-            if self.cache is not None and not bypass_cache:
-                cached = self.cache.get(term, model_name)
-                if cached and not cancel_event.is_set():
-                    self.popup.post_cached_result(
-                        req_id,
-                        answer=cached,
-                        status="Cached · Esc to close",
-                    )
+            if cancel_event.is_set():
+                return
+            if not retry_with_ai:
+                definition = lookup_definition(term)
+                if cancel_event.is_set():
+                    return
+                if definition:
+                    self.popup.post_lookup_result(req_id, definition, "Dictionary · Esc to close")
                     return
 
-            # 2. Cache miss (or Retry) -> ensure local LLM server is awake
+            with self._model_lock:
+                model_path = self.config.model_path
+            model_name = model_path.name
+            if self.cache is not None and not retry_with_ai:
+                cached = self.cache.get(term, model_name)
+                if cancel_event.is_set():
+                    return
+                if cached:
+                    self.popup.post_lookup_result(req_id, cached, "Cached AI · Esc to close")
+                    return
+
             with self._model_lock:
                 if cancel_event.is_set() or model_path != self.config.model_path:
                     return
@@ -569,7 +585,7 @@ class QuickMeaningApp:
             if cancel_event.is_set():
                 return
 
-            if not bypass_cache:
+            if not retry_with_ai:
                 self.popup.post_begin_stream(req_id)
             self.popup.post_status(req_id, "Streaming...")
 

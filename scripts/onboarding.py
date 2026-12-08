@@ -24,6 +24,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from scripts.download_llm import MODEL_PRESETS, SETUP_MODEL_PRESETS, download_llama_server, download_model  # noqa: E402
+from scripts.prepare_dictionary import prepare_dictionary  # noqa: E402
 from scripts.stop_app import main as stop_running_app  # noqa: E402
 from src.autostart import is_autostart_enabled, set_autostart  # noqa: E402
 from src.config import DATA_DIR, MODELS_DIR, USER_CONFIG_FILE, load_config, save_user_config, update_user_config  # noqa: E402
@@ -55,19 +56,20 @@ def _ask_model(current_path: Path) -> Path:
     choices = {}
     for number, key in enumerate(SETUP_MODEL_PRESETS, start=1):
         preset = MODEL_PRESETS[key]
-        print(f"  {number}) {preset['filename']} - {preset['description']}")
+        print(f"  {number}) {preset['name']} - {preset['description']}")
         choices[str(number)] = MODELS_DIR / preset["filename"]
 
+    options = "/".join(choices)
     while True:
         try:
-            choice = input(f"Choose a model [1/2, Enter for {current_path.name}]: ").strip()
+            choice = input(f"Choose a model [{options}, Enter for {current_path.name}]: ").strip()
         except EOFError:
             return current_path
         if not choice:
             return current_path
         if choice in choices:
             return choices[choice]
-        print("  Please enter 1 or 2, or press Enter for the current model.")
+        print(f"  Please enter one of {options}, or press Enter for the current model.")
 
 
 def _launch_background() -> None:
@@ -119,6 +121,8 @@ def run_onboarding(no_launch: bool = False) -> int:
         print(f"      {PROJECT_ROOT}")
         print("=" * 68)
         print()
+
+    prepare_dictionary()
 
     # 1. Set up the runtime and show the compute mode.
     if not cfg.server_exe.is_file():

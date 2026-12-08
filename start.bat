@@ -31,7 +31,7 @@ if not exist ".venv\Scripts\pythonw.exe" set "NEED_VENV=1"
 if "%NEED_VENV%"=="1" (
     set "NEED_SETUP=1"
 ) else (
-    ".venv\Scripts\python.exe" -c "from src.config import load_config; c=load_config(); raise SystemExit(0 if c.server_exe.is_file() and c.has_model() else 1)"
+    ".venv\Scripts\python.exe" -c "from src.config import load_config; from src.dictionary import DICTIONARY_PATH; c=load_config(); raise SystemExit(0 if DICTIONARY_PATH.is_file() and c.server_exe.is_file() and c.has_model() else 1)"
     if errorlevel 1 set "NEED_SETUP=1"
 )
 if not exist "%PROJECT_ROOT%\data\.onboarded" set "NEED_SETUP=1"

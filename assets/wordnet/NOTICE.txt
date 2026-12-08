@@ -1,0 +1,7 @@
+Quick Meaning Finder's offline dictionary is based on Open English WordNet
+2025 by the Open English WordNet team and on Princeton University's WordNet.
+Source: https://github.com/globalwordnet/english-wordnet/releases/tag/2025-edition
+
+Quick Meaning Finder converts the release to SQLite, indexes normalized forms
+for lookup, and includes only definitions, parts of speech, and word forms.
+See LICENSE.md and WNDB_License.txt for the upstream license notices.

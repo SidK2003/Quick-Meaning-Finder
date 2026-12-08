@@ -95,19 +95,22 @@ def parse_hotkey(hotkey_str: str) -> tuple[int, int]:
 
 
 class GlobalHotkeyListener:
-    """Listens for one global Windows hotkey on a background thread."""
+    """Listens for global Windows hotkeys on a background thread."""
 
     HOTKEY_ID = 1
+    ADDITIONAL_HOTKEY_ID = 2
 
     def __init__(
         self,
         hotkey_str: str,
         callback: Callable[[], None],
         on_key_down: Callable[[], bool],
+        additional_hotkey: tuple[str, Callable[[], None]] | None = None,
     ) -> None:
         self.hotkey_str = hotkey_str
         self.modifiers, self.vk = parse_hotkey(hotkey_str)
         self.callback = callback
+        self._additional_hotkey = additional_hotkey
         self._on_key_down = on_key_down
         self._key_proc = HOOKPROC(self._keyboard_proc)
         self._registered = False
@@ -179,6 +182,14 @@ class GlobalHotkeyListener:
                 f"Could not register hotkey '{self.hotkey_str}' (Win32 error {err}). "
                 "Another app may already be using this shortcut."
             )
+        additional_callback = None
+        if self._additional_hotkey is not None:
+            hotkey, callback = self._additional_hotkey
+            modifiers, vk = parse_hotkey(hotkey)
+            if user32.RegisterHotKey(None, self.ADDITIONAL_HOTKEY_ID, modifiers, vk):
+                additional_callback = callback
+            else:
+                print(f"[warning] Could not register '{hotkey}' (Win32 error {ctypes.get_last_error()}).")
         self._dismissed_modifiers.clear()
         keyboard_hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._key_proc, None, 0)
         if not keyboard_hook:
@@ -187,13 +198,18 @@ class GlobalHotkeyListener:
         msg = wintypes.MSG()
         try:
             while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-                if msg.message == WM_HOTKEY and msg.wParam == self.HOTKEY_ID:
-                    # Run callback on its own tiny thread so the Win32 message loop stays instant
+                if msg.message != WM_HOTKEY:
+                    continue
+                if msg.wParam == self.HOTKEY_ID and self._registered:
                     threading.Thread(target=self.callback, daemon=True).start()
+                elif msg.wParam == self.ADDITIONAL_HOTKEY_ID and additional_callback:
+                    threading.Thread(target=additional_callback, daemon=True).start()
         finally:
             if keyboard_hook:
                 user32.UnhookWindowsHookEx(keyboard_hook)
             if self._registered:
                 user32.UnregisterHotKey(None, self.HOTKEY_ID)
                 self._registered = False
+            if additional_callback is not None:
+                user32.UnregisterHotKey(None, self.ADDITIONAL_HOTKEY_ID)
             self._thread_id = None

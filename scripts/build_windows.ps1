@@ -8,12 +8,17 @@ try {
     $env:TEMP = Join-Path $PWD '.cache/tmp'
     $env:TMP = $env:TEMP
 
+    & $Python -m scripts.prepare_dictionary
+    if ($LASTEXITCODE -ne 0) { throw "Could not prepare the offline dictionary." }
+    $DictionaryAssets = Join-Path $PWD 'assets/wordnet'
+
     $Icon = Join-Path $env:PYINSTALLER_CONFIG_DIR 'QuickMeaningFinder.ico'
     & $Python -c 'import sys; from src.tray import _create_tray_image; _create_tray_image().save(sys.argv[1])' $Icon
     if ($LASTEXITCODE -ne 0) { throw "Could not create the application icon." }
 
     & $Python -m PyInstaller --noconfirm --clean --onefile --windowed `
-        --name QuickMeaningFinder --icon $Icon --paths . `
+        --name installQMF --icon $Icon --paths . `
+        --add-data "$DictionaryAssets;assets/wordnet" `
         --hidden-import pystray._win32 `
         --specpath .cache/pyinstaller --workpath .cache/pyinstaller/build `
         --distpath dist scripts/windows_app.py

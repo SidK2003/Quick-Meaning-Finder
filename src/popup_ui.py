@@ -215,14 +215,14 @@ class MeaningPopupManager:
     def post_done(self, request_id: int) -> None:
         self._ui_queue.put(("done", request_id))
 
-    def post_cached_result(
+    def post_lookup_result(
         self,
         request_id: int,
         answer: str,
-        status: str = "Cached",
+        status: str,
     ) -> None:
-        """Render an instant SQLite cache hit without waking llama-server."""
-        self._ui_queue.put(("cached_result", request_id, answer, status))
+        """Show a complete dictionary or cached AI answer."""
+        self._ui_queue.put(("lookup_result", request_id, answer, status))
 
     def post_error(self, request_id: int, message: str) -> None:
         self._ui_queue.put(("error", request_id, message))
@@ -300,6 +300,7 @@ class MeaningPopupManager:
                 elif kind == "notice":
                     _, req_id, title, message, x, y = event
                     self._open_card(req_id, title, x, y, "Info")
+                    self._current_term = ""
                     self._replace_body_text(message, tag="muted")
                     self._set_streaming(False)
 
@@ -325,10 +326,10 @@ class MeaningPopupManager:
                     if req_id == self._current_request_id:
                         self._finalize_answer()
 
-                elif kind == "cached_result":
+                elif kind == "lookup_result":
                     _, req_id, answer, status = event
                     if req_id == self._current_request_id:
-                        self._show_cached_body(answer, status)
+                        self._show_lookup_result(answer, status)
 
                 elif kind == "error":
                     _, req_id, message = event
@@ -460,7 +461,7 @@ class MeaningPopupManager:
         self._text_box.config(state="disabled")
         self._text_box.pack(fill="both", expand=True)
 
-        # --- Footer (Copy + Retry + Status) ---
+        # --- Footer (Copy + Retry with AI + Status) ---
         divider = tk.Frame(card, bg=BORDER_COLOR, height=1)
         divider.pack(fill="x", padx=10)
 
@@ -485,7 +486,7 @@ class MeaningPopupManager:
 
         self._retry_btn = tk.Button(
             footer,
-            text="Retry",
+            text="Retry with AI",
             command=self._handle_retry_click,
             bg=BG_BUTTON,
             fg=TEXT_PRIMARY,
@@ -593,7 +594,7 @@ class MeaningPopupManager:
                 self._status_label.config(text="Any key closes")
         self._set_streaming(False)
 
-    def _show_cached_body(self, answer: str, status: str) -> None:
+    def _show_lookup_result(self, answer: str, status: str) -> None:
         self._current_answer = answer
         self._replace_body_text(answer)
         if self._status_label:

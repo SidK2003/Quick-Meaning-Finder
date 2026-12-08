@@ -12,7 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 import traceback
 import webbrowser
 
-from scripts.download_llm import MODEL_PRESETS, SETUP_MODEL_PRESETS, download_llama_server, download_model
+from scripts.download_llm import EXPERIMENTAL_MODEL, MODEL_PRESETS, SETUP_MODEL_PRESETS, download_llama_server, download_model
 
 from .autostart import set_autostart
 from .config import APP_ROOT, DEFAULT_INSTALL_FOLDER, MODELS_DIR, REGISTERED_INSTALL_FOLDER, AppConfig, save_user_config
@@ -102,6 +102,7 @@ def run_first_setup(config: AppConfig, *, choose_folder: bool = False) -> Path |
     model_labels = {
         "qwen3.5-4b": "Qwen3.5 4B · Recommended · About 2.74 GB",
         "qwen3.5-2b": "Qwen3.5 2B · Uses less memory · About 1.28 GB",
+        EXPERIMENTAL_MODEL: MODEL_PRESETS[EXPERIMENTAL_MODEL]["name"],
     }
     selected_model = next(
         (key for key in SETUP_MODEL_PRESETS if config.model_path == MODELS_DIR / MODEL_PRESETS[key]["filename"]),
@@ -115,6 +116,11 @@ def run_first_setup(config: AppConfig, *, choose_folder: bool = False) -> Path |
         choice = ttk.Radiobutton(models, text=label, value=key, variable=model)
         choice.grid(sticky="w", pady=2)
         controls.append(choice)
+    ttk.Label(
+        models,
+        text=MODEL_PRESETS[EXPERIMENTAL_MODEL]["description"],
+        wraplength=455,
+    ).grid(sticky="w", pady=(2, 0))
     ttk.Label(models, text="Internet is needed for setup. Explanations work offline afterward.").grid(
         sticky="w", pady=(5, 0)
     )
