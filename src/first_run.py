@@ -1,5 +1,7 @@
 """Graphical setup for the standalone Windows executable."""
 
+import ctypes
+from ctypes import wintypes
 from dataclasses import replace
 from pathlib import Path
 from queue import Empty, SimpleQueue
@@ -23,6 +25,45 @@ from .install_location import (
 
 VISUAL_CPP_DOWNLOADS = "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist"
 RECOMMENDED_MODEL = "qwen3.5-4b"
+SETUP_TITLE = "Quick Meaning Finder setup"
+GA_ROOT = 2
+FLASHW_TRAY = 0x02
+FLASHW_TIMERNOFG = 0x0C
+
+
+class _FlashWindowInfo(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.UINT),
+        ("hwnd", wintypes.HWND),
+        ("dwFlags", wintypes.DWORD),
+        ("uCount", wintypes.UINT),
+        ("dwTimeout", wintypes.DWORD),
+    ]
+
+
+_user32 = ctypes.WinDLL("user32")
+_user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+_user32.GetAncestor.restype = wintypes.HWND
+_user32.GetForegroundWindow.argtypes = []
+_user32.GetForegroundWindow.restype = wintypes.HWND
+_user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+_user32.SetForegroundWindow.restype = wintypes.BOOL
+_user32.FlashWindowEx.argtypes = [ctypes.POINTER(_FlashWindowInfo)]
+_user32.FlashWindowEx.restype = wintypes.BOOL
+
+
+def _present_setup_result(window: tk.Tk) -> None:
+    """Restore setup and request attention until the user sees its result."""
+    if window.state() in ("iconic", "withdrawn"):
+        window.deiconify()
+    window.update_idletasks()
+    widget_hwnd = window.winfo_id()
+    hwnd = _user32.GetAncestor(widget_hwnd, GA_ROOT) or widget_hwnd
+    if _user32.GetForegroundWindow() == hwnd or _user32.SetForegroundWindow(hwnd):
+        return
+
+    flash = _FlashWindowInfo(ctypes.sizeof(_FlashWindowInfo), hwnd, FLASHW_TRAY | FLASHW_TIMERNOFG, 0, 0)
+    _user32.FlashWindowEx(ctypes.byref(flash))
 
 
 class EngineDependencyError(RuntimeError):
@@ -52,7 +93,7 @@ def check_engine(server_exe: Path) -> None:
 def run_first_setup(config: AppConfig, *, choose_folder: bool = False) -> Path | None:
     """Set up the app and return its folder when setup succeeds."""
     window = tk.Tk()
-    window.title("Quick Meaning Finder setup")
+    window.title(SETUP_TITLE)
     window.resizable(False, False)
     style = ttk.Style(window)
     style.configure(".", font=("Segoe UI", 10))
@@ -238,6 +279,9 @@ def run_first_setup(config: AppConfig, *, choose_folder: bool = False) -> Path |
         for control in controls:
             control.state(["!disabled"])
         start_button.configure(text="Try again", state="normal")
+        start_button.focus_set()
+        window.title(f"{SETUP_TITLE} failed")
+        _present_setup_result(window)
 
     def show_completion(model_name: str) -> None:
         for child in content.winfo_children():
@@ -251,6 +295,8 @@ def run_first_setup(config: AppConfig, *, choose_folder: bool = False) -> Path |
         close_button.grid(sticky="e", pady=(16, 0))
         close_button.focus_set()
         window.protocol("WM_DELETE_WINDOW", window.destroy)
+        window.title(f"{SETUP_TITLE} complete")
+        _present_setup_result(window)
 
     def poll() -> None:
         nonlocal completed_root
@@ -294,9 +340,9 @@ def run_first_setup(config: AppConfig, *, choose_folder: bool = False) -> Path |
             except (OSError, ValueError) as error:
                 show_error(error)
                 return
+            failures = []
             if choose_folder:
                 executable = root / EXECUTABLE_NAME
-                failures = []
                 try:
                     set_autostart(start_on_sign_in.get(), executable=executable)
                 except OSError:
@@ -308,16 +354,17 @@ def run_first_setup(config: AppConfig, *, choose_folder: bool = False) -> Path |
                     except (OSError, ImportError):
                         traceback.print_exc()
                         failures.append("Couldn’t create the desktop shortcut. You can launch the app from its installation folder.")
-                if failures:
-                    messagebox.showwarning("Quick Meaning Finder installed", "\n\n".join(failures), parent=window)
             completed_root = root
             selected = MODEL_PRESETS.get(model.get())
             show_completion(selected["name"] if selected else candidate.model_path.name)
+            if failures:
+                messagebox.showwarning("Quick Meaning Finder installed", "\n\n".join(failures), parent=window)
             return
 
     def start() -> None:
         nonlocal worker
         root = Path(install_folder.get())
+        window.title(SETUP_TITLE)
         for control in controls:
             control.state(["disabled"])
         start_button.state(["disabled"])

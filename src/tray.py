@@ -81,6 +81,7 @@ class TrayController:
         is_instant_explain_enabled: Callable[[], bool] | None = None,
         on_select_model: Callable[[str], None] | None = None,
         get_model_switch_status: Callable[[], str | None] | None = None,
+        on_open_saved_terms: Callable[[], None] | None = None,
     ) -> None:
         self._is_auto_float_enabled = is_auto_float_enabled
         self._on_select_float_button = on_select_float_button
@@ -102,6 +103,7 @@ class TrayController:
         self._is_instant_explain_enabled = is_instant_explain_enabled or (lambda: False)
         self._on_select_model = on_select_model
         self._get_model_switch_status = get_model_switch_status or (lambda: None)
+        self._on_open_saved_terms = on_open_saved_terms
 
         self._icon: pystray.Icon | None = None
         self._ready_event = threading.Event()
@@ -167,6 +169,10 @@ class TrayController:
                 enabled=lambda _item: self._is_model_loaded(),
             ),
             pystray.Menu.SEPARATOR,
+            pystray.MenuItem(
+                "Saved Terms", self._handle_open_saved_terms,
+                enabled=lambda _item: self._on_open_saved_terms is not None,
+            ),
             pystray.MenuItem(
                 lambda _item: f"Clear Cache ({_format_bytes(self._get_cache_size())})",
                 self._handle_clear_cache,
@@ -294,6 +300,10 @@ class TrayController:
 
     def _handle_clear_cache(self, _icon, _item) -> None:
         self._on_clear_cache()
+
+    def _handle_open_saved_terms(self, _icon, _item) -> None:
+        if self._on_open_saved_terms is not None:
+            self._on_open_saved_terms()
         self.refresh()
 
     def _handle_open_settings(self, _icon, _item) -> None:

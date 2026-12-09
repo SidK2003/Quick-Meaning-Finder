@@ -11,6 +11,7 @@ etc.) while skipping places where text capture is unsafe or unwanted:
 
 import ctypes
 from ctypes import wintypes
+from dataclasses import dataclass
 import os
 import time
 
@@ -242,11 +243,11 @@ def try_uia_selected_text() -> str | None:
         parts: list[str] = []
         for idx in range(selection.Length):
             text_range = selection.GetElement(idx)
-            chunk = text_range.GetText(500)
+            chunk = text_range.GetText(-1)
             if chunk:
                 parts.append(chunk)
 
-        combined = " ".join(parts).strip()
+        combined = " ".join(parts)
         return combined or None
     except Exception:
         return None
@@ -384,7 +385,7 @@ def copy_selection_via_clipboard() -> str | None:
     else:
         _write_clipboard_text(None)
 
-    return new_text.strip() if new_text else None
+    return new_text if new_text else None
 
 
 def is_meaningful_selection(text: str, max_auto_chars: int = 400) -> bool:
@@ -398,16 +399,22 @@ def is_meaningful_selection(text: str, max_auto_chars: int = 400) -> bool:
     return alnum_count >= 2
 
 
+@dataclass(frozen=True)
+class CapturedSelection:
+    lookup_text: str
+    original_text: str
+
+
 def capture_selected_text(
     excluded_processes: tuple[str, ...],
     max_chars: int = 400,
     check_fullscreen: bool = True,
-) -> tuple[str | None, str | None]:
+) -> tuple[CapturedSelection | None, str | None]:
     """
     Capture currently highlighted text from the active window.
 
     Returns:
-        (selected_text, status_reason)
+        (selection, status_reason), with the original text available for copying.
         - status_reason is None on success, or one of:
           "fullscreen_app", "excluded_app:<exe>", "no_selection".
     """
@@ -422,15 +429,16 @@ def capture_selected_text(
     text = try_uia_selected_text()
 
     # 2. Fall back to safe Ctrl+C (needed for Brave's PDF viewer & canvas apps)
-    if not text:
+    if not text or not text.strip():
         text = copy_selection_via_clipboard()
 
-    if not text:
+    if not text or not text.strip():
         return None, "no_selection"
 
     # Collapse weird PDF linebreaks/multiple spaces cleanly and cap length
     cleaned = " ".join(text.split())
     if len(cleaned) > max_chars:
-        cleaned = cleaned[:max_chars].rsplit(" ", 1)[0]
+        prefix = cleaned[:max_chars]
+        cleaned = prefix.rsplit(" ", 1)[0] if " " in prefix and cleaned[max_chars] != " " else prefix
 
-    return cleaned, None
+    return CapturedSelection(cleaned, text), None

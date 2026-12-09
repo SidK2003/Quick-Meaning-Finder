@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.2.0
+
+- Added **Saved Terms** to the tray menu. Save the current text and explanation, browse entries grouped by date, search saved text and meanings, and sort alphabetically. The window remembers its size, sort order, and display preference. Saved terms are stored locally and survive clearing the AI cache.
+- Added **Copy Selected Text** for the original highlight, including line breaks. **Copy Answer** copies the explanation.
+- Added **Ask a Follow-Up**. The configured local model uses the selection and its explanation to answer one question below the original result.
+- Revised the lookup and follow-up prompts for short, plain-English explanations. Highlighted questions are treated as text to explain. Answers made with the revised prompt have their own cache entries. Requests about a Wikipedia rollout report that Wikipedia lookup is unavailable.
+- Setup restores its window on success or failure and flashes the taskbar button if Windows keeps another app in front.
+
+### Install or update
+
+Download `installQMF.exe` from the release assets. For a fresh install, run the installer and choose a model. To update an existing install, exit Quick Meaning Finder from the tray, copy the new installer over `QuickMeaningFinder.exe` in the installation folder, and launch `QuickMeaningFinder.exe` again.
+
+See the [README](README.md) for setup, shortcuts, and saved terms.
+
 ## v1.1.0
 
 - Added an offline English dictionary based on Open English WordNet 2025. Lookups check the entire selection in the dictionary, then the AI cache, then the configured local model.

@@ -2,7 +2,7 @@
 
 Quick Meaning Finder is a Windows tray app that explains selected words, phrases, and sentences in a popup.
 
-[**Download for Windows**](https://github.com/SidK2003/Quick-Meaning-Finder/releases/download/v1.1.0/installQMF.exe)
+[**Download for Windows**](https://github.com/SidK2003/Quick-Meaning-Finder/releases/latest/download/installQMF.exe)
 
 ![Quick Meaning Finder demo](assets/workingdemo.gif)
 
@@ -17,6 +17,8 @@ After setup, lookups work offline. The app checks the whole selection against th
 3. Choose **Qwen3.5 4B** (recommended, about 2.74 GB), **Qwen3.5 2B** (lower memory use, about 1.28 GB), or **Qwen3.5 9B Q6_K** (experimental, 7.46 GB), then select how you want explanations to open. The 9B model uses more RAM or VRAM while running and may be slow on CPU.
 4. Choose whether the app starts when you sign in to Windows or adds a desktop shortcut. You can turn off **Start on Windows Boot** from the tray menu at any time.
 5. When setup confirms the chosen model is ready, click **Close** to start the app. Look for the blue magnifying glass in the Windows system tray and select some text to try it.
+
+Setup restores its window when the installation succeeds or fails. If Windows keeps another app in front, the setup button flashes in the taskbar.
 
 The executable supports 64-bit Windows 10 and 11 and bundles the Python runtime it needs. The suggested installation folder is `%LOCALAPPDATA%\QuickMeaningFinder`. After setup, launch `QuickMeaningFinder.exe` from the installation folder or use the desktop shortcut if you created one. Explanations work offline.
 
@@ -44,6 +46,9 @@ cd Quick-Meaning-Finder
 - In **Instant Explain Mode**, selecting text opens the popup automatically.
 - Press `Ctrl+Shift+Space` to look up selected text in any mode.
 - Press `Ctrl+Alt+Shift+Space` to toggle **Instant Explain Mode**.
+- Use **Copy Selected Text** to copy your highlight or **Copy Answer** to copy the explanation.
+- Click **Save** to keep the selected text and explanation. Open **Saved Terms** from the tray to browse saves grouped by date, search the saved text and meanings, or sort alphabetically. Choose **Compact** or **Full meanings** to change how much text appears in the list.
+- Click **Ask a Follow-Up** after a result to ask one more question. The configured local model uses the original selection and its explanation to answer below it.
 - Click **Retry with AI** to generate a fresh explanation for the current selection. This skips the dictionary and AI cache.
 - Right-click the tray icon to change modes at any time.
 - The tray menu shows the configured model's filename under **Configured model**, even when the model is unloaded.
@@ -55,6 +60,8 @@ Both the mouse trigger and the shortcut skip apps in `excluded_processes` and ex
 ## Settings
 
 Open `data/config.json` from the tray menu to change the hotkey, excluded apps, or idle timeout. The model unloads after 60 seconds of inactivity by default in both CPU and GPU modes. The tray menu also lets you clear the cache, unload the model, switch between CPU and GPU when available, and enable launch at sign-in.
+
+Saved terms and their window preferences are stored locally in `data/saved_terms.db`. The saved list is independent of the AI cache and stays in the installation folder if you uninstall the app. AI cache entries are reused when the configured model and lookup prompt match.
 
 When running from source, use `powershell -ExecutionPolicy Bypass -File .\run.ps1` for console output.
 

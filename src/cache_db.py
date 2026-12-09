@@ -5,7 +5,7 @@ Stores completed explanations inside `data/cache.db` (strictly on D:).
 Benefits:
 1. Looking up a word or phrase you already checked returns immediately without
    waking `llama-server.exe` or using any GPU VRAM.
-2. Keyed by `(normalized_term, model_name)`, so each GGUF model has its own cache.
+2. Cache entries are keyed by the selection, model, and lookup prompt.
 3. Never caches `"Unknown term"` or errors.
 """
 
@@ -18,8 +18,9 @@ import time
 class DefinitionCache:
     """Thread-safe SQLite wrapper storing previously generated meanings."""
 
-    def __init__(self, db_path: Path) -> None:
+    def __init__(self, db_path: Path, *, prompt_key: str = "") -> None:
         self.db_path = db_path
+        self._prompt_key = prompt_key
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
@@ -52,19 +53,24 @@ class DefinitionCache:
         """Normalize spacing and case so `' Ephemeral '` hits `'ephemeral'`."""
         return " ".join(term.strip().split()).lower()
 
+    def _model_cache_key(self, model_name: str) -> str:
+        # Windows filenames cannot contain '|', so old model names stay distinct.
+        return f"{model_name}|{self._prompt_key}" if self._prompt_key else model_name
+
     def get(self, term: str, model_name: str) -> str | None:
         """Return a cached explanation if present, or None on cache miss."""
         norm = self.normalize_term(term)
         if not norm:
             return None
 
+        model_key = self._model_cache_key(model_name)
         with self._lock:
             row = self._conn.execute(
                 """
                 SELECT explanation FROM definitions
                 WHERE term_norm = ? AND model_name = ?
                 """,
-                (norm, model_name),
+                (norm, model_key),
             ).fetchone()
 
             if row is None:
@@ -76,7 +82,7 @@ class DefinitionCache:
                 SET hits = hits + 1
                 WHERE term_norm = ? AND model_name = ?
                 """,
-                (norm, model_name),
+                (norm, model_key),
             )
             self._conn.commit()
             return str(row[0])
@@ -90,6 +96,7 @@ class DefinitionCache:
         if cleaned.lower().startswith("unknown term"):
             return
 
+        model_key = self._model_cache_key(model_name)
         with self._lock:
             self._conn.execute(
                 """
@@ -101,7 +108,7 @@ class DefinitionCache:
                     explanation  = excluded.explanation,
                     created_at   = excluded.created_at
                 """,
-                (norm, model_name, term.strip(), cleaned, int(time.time())),
+                (norm, model_key, term.strip(), cleaned, int(time.time())),
             )
             self._conn.commit()
 

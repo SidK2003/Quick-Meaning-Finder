@@ -56,9 +56,10 @@ from scripts.download_llm import MODEL_PRESETS, download_model
 
 from .autostart import is_autostart_enabled, set_autostart
 from .cache_db import DefinitionCache
-from .capture import capture_selected_text, get_cursor_pos, is_meaningful_selection
+from .capture import CapturedSelection, capture_selected_text, get_cursor_pos, is_meaningful_selection
 from .config import (
     APP_ROOT,
+    DATA_DIR,
     IS_FROZEN,
     MODELS_DIR,
     REGISTERED_INSTALL_FOLDER,
@@ -70,10 +71,11 @@ from .config import (
 from .dictionary import lookup_definition
 from .gpu_check import detect_nvidia_gpu, has_cuda_backend
 from .hotkey import GlobalHotkeyListener
-from .llm_client import LlamaClient
+from .llm_client import LOOKUP_PROMPT_KEY, LlamaClient
 from .llm_server import LlamaServerManager
 from .mouse_hook import MouseSelectionMonitor
 from .popup_ui import MeaningPopupManager
+from .saved_terms import SavedTermsStore
 from .single_instance import ShutdownSignal, SingleInstanceLock
 from .tray import TrayController
 
@@ -122,7 +124,7 @@ class QuickMeaningApp:
                 )
 
         self.cache = (
-            DefinitionCache(self.config.cache_path)
+            DefinitionCache(self.config.cache_path, prompt_key=LOOKUP_PROMPT_KEY)
             if self.config.cache_enabled
             else None
         )
@@ -146,12 +148,14 @@ class QuickMeaningApp:
             on_close_request=self._cancel_active_stream,
             on_float_click=self._on_float_button_clicked,
             on_retry_request=self._handle_retry_request,
+            on_follow_up=self._handle_follow_up,
+            saved_terms=SavedTermsStore(DATA_DIR / "saved_terms.db"),
             float_timeout_ms=self.config.float_button_timeout_ms,
         )
         self.hotkey_listener = GlobalHotkeyListener(
             hotkey_str=self.config.hotkey,
             callback=self._on_hotkey_triggered,
-            on_key_down=self.popup.post_dismiss_on_input,
+            on_key_down=self.popup.post_dismiss_on_key,
             additional_hotkey=(INSTANT_EXPLAIN_HOTKEY, self._toggle_instant_explain),
         )
         self.mouse_monitor = MouseSelectionMonitor(
@@ -184,6 +188,7 @@ class QuickMeaningApp:
                 is_instant_explain_enabled=lambda: self._instant_explain_enabled,
                 on_select_model=self._switch_model,
                 get_model_switch_status=lambda: self._model_switch_status,
+                on_open_saved_terms=self.popup.post_open_saved_terms,
             )
 
     def start(self, test_term: str | None = None) -> None:
@@ -475,29 +480,29 @@ class QuickMeaningApp:
     ) -> None:
         if not self._auto_float_enabled:
             return
-        selected_text, skip_reason = capture_selected_text(
+        selection, skip_reason = capture_selected_text(
             self.config.excluded_processes
         )
-        if not self._auto_float_enabled or skip_reason or not selected_text:
+        if not self._auto_float_enabled or skip_reason or not selection:
             return
-        if not is_meaningful_selection(selected_text):
+        if not is_meaningful_selection(selection.lookup_text):
             return
 
         if self._instant_explain_enabled:
             self.popup.post_hide_float_button()
-            self._start_lookup(selected_text, x, y)
+            self._start_lookup(selection.lookup_text, x, y, selection.original_text)
         else:
-            self.popup.post_show_float_button(selected_text, x, y)
+            self.popup.post_show_float_button(selection, x, y)
 
-    def _on_float_button_clicked(self, term: str, x: int, y: int) -> None:
-        self._start_lookup(term, x, y)
+    def _on_float_button_clicked(self, selection: CapturedSelection, x: int, y: int) -> None:
+        self._start_lookup(selection.lookup_text, x, y, selection.original_text)
 
     def _on_hotkey_triggered(self) -> None:
         if self.popup.post_dismiss_on_input():
             return
         self.popup.post_hide_float_button()
         x, y = get_cursor_pos()
-        selected_text, skip_reason = capture_selected_text(
+        selection, skip_reason = capture_selected_text(
             self.config.excluded_processes
         )
 
@@ -510,7 +515,7 @@ class QuickMeaningApp:
             print(f"[capture] Skipped excluded app: {proc}")
             return
 
-        if not selected_text:
+        if not selection:
             req_id, _ = self._next_request()
             self.popup.post_notice(
                 req_id,
@@ -521,7 +526,7 @@ class QuickMeaningApp:
             )
             return
 
-        self._start_lookup(selected_text, x, y)
+        self._start_lookup(selection.lookup_text, x, y, selection.original_text)
 
     def _handle_retry_request(self, term: str) -> None:
         """Bypass both local lookups and generate a fresh AI explanation."""
@@ -535,9 +540,22 @@ class QuickMeaningApp:
             daemon=True,
         ).start()
 
-    def _start_lookup(self, term: str, x: int, y: int) -> None:
+    def _handle_follow_up(self, req_id: int, term: str, answer: str, question: str) -> bool:
+        with self._stream_lock:
+            cancel_event = self._cancel_event
+            if req_id != self._request_counter or cancel_event is None or cancel_event.is_set():
+                return False
+        threading.Thread(
+            target=self._run_stream_worker,
+            args=(req_id, term, cancel_event),
+            kwargs={"follow_up": (answer, question)},
+            daemon=True,
+        ).start()
+        return True
+
+    def _start_lookup(self, term: str, x: int, y: int, original_text: str | None = None) -> None:
         req_id, cancel_event = self._next_request()
-        self.popup.post_open_card(req_id, term, x, y, "Looking up...")
+        self.popup.post_open_card(req_id, term, x, y, "Looking up...", original_text)
 
         threading.Thread(
             target=self._run_stream_worker,
@@ -552,28 +570,30 @@ class QuickMeaningApp:
         cancel_event: threading.Event,
         *,
         retry_with_ai: bool = False,
+        follow_up: tuple[str, str] | None = None,
     ) -> None:
         """Check the dictionary and AI cache before starting the local model."""
         try:
             if cancel_event.is_set():
                 return
-            if not retry_with_ai:
+            use_lookup_sources = not retry_with_ai and follow_up is None
+            if use_lookup_sources:
                 definition = lookup_definition(term)
                 if cancel_event.is_set():
                     return
                 if definition:
-                    self.popup.post_lookup_result(req_id, definition, "Dictionary · Esc to close")
+                    self.popup.post_lookup_result(req_id, definition, "Dictionary")
                     return
 
             with self._model_lock:
                 model_path = self.config.model_path
             model_name = model_path.name
-            if self.cache is not None and not retry_with_ai:
+            if self.cache is not None and use_lookup_sources:
                 cached = self.cache.get(term, model_name)
                 if cancel_event.is_set():
                     return
                 if cached:
-                    self.popup.post_lookup_result(req_id, cached, "Cached AI · Esc to close")
+                    self.popup.post_lookup_result(req_id, cached, "Cached AI")
                     return
 
             with self._model_lock:
@@ -585,15 +605,18 @@ class QuickMeaningApp:
             if cancel_event.is_set():
                 return
 
-            if not retry_with_ai:
+            if use_lookup_sources:
                 self.popup.post_begin_stream(req_id)
             self.popup.post_status(req_id, "Streaming...")
 
             collected: list[str] = []
             with self.server.use():
-                for token in self.client.stream_explanation(
-                    term, cancel_event=cancel_event
-                ):
+                if follow_up is None:
+                    tokens = self.client.stream_explanation(term, cancel_event=cancel_event)
+                else:
+                    answer, question = follow_up
+                    tokens = self.client.stream_follow_up(term, answer, question, cancel_event)
+                for token in tokens:
                     if cancel_event.is_set():
                         return
                     collected.append(token)
@@ -601,14 +624,17 @@ class QuickMeaningApp:
 
             if not cancel_event.is_set():
                 full_answer = "".join(collected).strip()
-                if self.cache is not None and full_answer:
+                if not full_answer:
+                    raise RuntimeError("The model returned an empty answer.")
+                if self.cache is not None and follow_up is None:
                     self.cache.put(term, model_name, full_answer)
                     self._refresh_tray()
                 self.popup.post_done(req_id)
 
         except Exception as err:
             if not cancel_event.is_set():
-                self.popup.post_error(req_id, f"Could not generate explanation:\n{err}")
+                action = "answer the follow-up" if follow_up is not None else "generate an explanation"
+                self.popup.post_error(req_id, f"Could not {action}:\n{err}")
 
 
 def _ensure_stdio_for_background(log_path: Path) -> None:
