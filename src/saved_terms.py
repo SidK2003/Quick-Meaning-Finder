@@ -13,6 +13,7 @@ class SavedTerm:
     text: str
     meaning: str
     saved_at: int
+    source: str | None = None
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,7 @@ class SavedTermsStore:
                     text_key TEXT NOT NULL,
                     meaning TEXT NOT NULL,
                     saved_at INTEGER NOT NULL,
+                    source TEXT,
                     UNIQUE (text_key, meaning)
                 );
                 CREATE TABLE IF NOT EXISTS saved_terms_view (
@@ -50,9 +52,16 @@ class SavedTermsStore:
                 );
                 """
             )
+            has_source_column = "SELECT 1 FROM pragma_table_info('saved_terms') WHERE name = 'source'"
+            if not conn.execute(has_source_column).fetchone():
+                # Recheck under a write lock in case another connection migrated it.
+                conn.execute("BEGIN IMMEDIATE")
+                if not conn.execute(has_source_column).fetchone():
+                    conn.execute("ALTER TABLE saved_terms ADD COLUMN source TEXT")
+                conn.commit()
             yield conn
 
-    def save(self, text: str, meaning: str) -> bool:
+    def save(self, text: str, meaning: str, *, source: str | None = None) -> bool:
         """Return whether a new entry was added. Distinct meanings can share a term."""
         key = " ".join(text.casefold().split())
         meaning = meaning.strip()
@@ -61,11 +70,16 @@ class SavedTermsStore:
         with self._connect() as conn:
             result = conn.execute(
                 """
-                INSERT INTO saved_terms (text, text_key, meaning, saved_at) VALUES (?, ?, ?, ?)
+                INSERT INTO saved_terms (text, text_key, meaning, saved_at, source) VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT (text_key, meaning) DO NOTHING
                 """,
-                (text, key, meaning, int(time.time())),
+                (text, key, meaning, int(time.time()), source),
             )
+            if not result.rowcount and source is not None:
+                conn.execute(
+                    "UPDATE saved_terms SET source = ? WHERE text_key = ? AND meaning = ? AND source IS NULL",
+                    (source, key, meaning),
+                )
             return result.rowcount > 0
 
     def list(self) -> list[SavedTerm]:
@@ -73,7 +87,7 @@ class SavedTermsStore:
             return [
                 SavedTerm(*row)
                 for row in conn.execute(
-                    "SELECT id, text, meaning, saved_at FROM saved_terms ORDER BY saved_at DESC, id DESC"
+                    "SELECT id, text, meaning, saved_at, source FROM saved_terms ORDER BY saved_at DESC, id DESC"
                 )
             ]
 

@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.3.0
+
+- Ask up to four follow-up questions in the explanation popup. Ask for a simpler explanation, a practical example, or how a related idea works. The conversation continues after the model unloads while idle. **Copy Answer** and **Save** include the completed conversation.
+- **Pin** keeps the explanation open when you click or type in another window. Use **Ctrl+Backspace** to delete the previous word in the follow-up field.
+- Expand a saved term to see which model generated its explanation or whether it came from the dictionary. Older saves without a recorded source show **Source unknown**.
+- The explanation popup and **Saved Terms** use slim, dark scrollbars that appear when needed. The empty Saved Terms message stays in place when you scroll.
+- Windows setup checks the start-at-sign-in option by default and uses clearer download messages. The settings file and tray menu remind you to exit and relaunch after manual edits.
+
+### Install or update
+
+Download `installQMF.exe` from the release assets. For a fresh installation, run the installer. To update an existing installation, exit Quick Meaning Finder from the tray, copy the new installer over `QuickMeaningFinder.exe` in the installation folder, and launch it again.
+
+See the [README](README.md) for setup and usage.
+
 ## v1.2.0
 
 - Added **Saved Terms** to the tray menu. Save the current text and explanation, browse entries grouped by date, search saved text and meanings, and sort alphabetically. The window remembers its size, sort order, and display preference. Saved terms are stored locally and survive clearing the AI cache.

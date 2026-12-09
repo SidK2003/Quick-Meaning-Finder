@@ -185,7 +185,7 @@ class TrayController:
                 enabled=lambda _item: self._on_toggle_autostart is not None,
             ),
             pystray.MenuItem(
-                "Open User Settings (config.json)",
+                "Open User Settings (restart after edits)",
                 self._handle_open_settings,
             ),
             pystray.Menu.SEPARATOR,

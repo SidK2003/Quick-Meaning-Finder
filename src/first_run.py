@@ -185,7 +185,7 @@ def run_first_setup(config: AppConfig, *, choose_folder: bool = False) -> Path |
         wraplength=460,
     ).grid(sticky="w", pady=(5, 0))
 
-    start_on_sign_in = tk.BooleanVar(window, False)
+    start_on_sign_in = tk.BooleanVar(window, True)
     desktop_shortcut = tk.BooleanVar(window, False)
     if choose_folder:
         launch_options = ttk.Frame(content)
@@ -240,12 +240,12 @@ def run_first_setup(config: AppConfig, *, choose_folder: bool = False) -> Path |
                 if (root / "data" / "config.json").exists():
                     raise FileExistsError("This folder already contains a settings file. Choose another folder.")
             if not candidate.server_exe.is_file():
-                report("Preparing the local engine")
+                report("Preparing software for offline explanations")
                 candidate.server_exe = download_llama_server(
-                    progress=lambda _name, done, total: report("Downloading the local engine", done, total),
+                    progress=lambda _name, done, total: report("Downloading software for offline explanations", done, total),
                     runtime_dir=root / "runtime" / "llama",
                 )
-            report("Checking the local engine")
+            report("Checking software for offline explanations")
             check_engine(candidate.server_exe)
             if not candidate.has_model():
                 if preset == "configured":

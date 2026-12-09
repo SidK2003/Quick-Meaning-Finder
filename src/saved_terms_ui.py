@@ -186,11 +186,16 @@ class SavedTermsWindow:
         meaning = tk.Label(row, bg=BG_HEADER, fg=TEXT_PRIMARY, anchor="w", justify="left",
                            font=("Segoe UI", 10), padx=3, pady=3)
         meaning.pack(fill="x")
-        _button(actions, "Copy text", lambda: self._copy(entry.text)).pack(side="left")
-        _button(actions, "Copy meaning", lambda: self._copy(entry.meaning)).pack(side="left", padx=6)
-        _button(actions, "Remove", lambda: self._remove(entry)).pack(side="right")
-        self._wrap_widgets.extend((title, meaning))
-        for widget in (title, meaning):
+        source = tk.Label(actions, text=entry.source or "Source unknown", bg=BG_HEADER, fg=TEXT_MUTED,
+                          anchor="w", justify="left", font=("Segoe UI", 9), padx=3)
+        source.pack(fill="x")
+        buttons = tk.Frame(actions, bg=BG_HEADER)
+        buttons.pack(fill="x", pady=(4, 0))
+        _button(buttons, "Copy text", lambda: self._copy(entry.text)).pack(side="left")
+        _button(buttons, "Copy meaning", lambda: self._copy(entry.meaning)).pack(side="left", padx=6)
+        _button(buttons, "Remove", lambda: self._remove(entry)).pack(side="right")
+        self._wrap_widgets.extend((title, meaning, source))
+        for widget in (title, meaning, source):
             widget.configure(wraplength=max(220, self._canvas.winfo_width() - 28))
         self._show_entry(entry, title, meaning, actions, short_title, preview)
         meaning.bind("<Button-1>", lambda _event: title.invoke())
@@ -239,9 +244,14 @@ class SavedTermsWindow:
         self._canvas.itemconfigure(self._list_id, width=event.width)
         for widget in self._wrap_widgets:
             widget.configure(wraplength=max(220, event.width - 28))
+        self._update_scroll_region(event)
 
     def _update_scroll_region(self, _event: tk.Event) -> None:
-        self._canvas.configure(scrollregion=self._canvas.bbox(self._list_id))
+        _, _, right, bottom = self._canvas.bbox(self._list_id)
+        # A region shorter than the viewport lets Tk move the content within it.
+        self._canvas.configure(scrollregion=(0, 0, right, max(bottom, self._canvas.winfo_height())))
 
     def _scroll(self, event: tk.Event) -> None:
-        self._canvas.yview_scroll(-int(event.delta / 120) * 3, "units")
+        first, last = self._canvas.yview()
+        if first > 0 or last < 1:
+            self._canvas.yview_scroll(-int(event.delta / 120) * 3, "units")

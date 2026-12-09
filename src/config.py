@@ -31,6 +31,7 @@ MODELS_DIR = APP_ROOT / "models"
 DATA_DIR = APP_ROOT / "data"
 CACHE_TMP_DIR = APP_ROOT / ".cache" / "tmp"
 USER_CONFIG_FILE = DATA_DIR / "config.json"
+CONFIG_RESTART_NOTE = "After saving edits, choose Exit from the Quick Meaning Finder tray menu and relaunch the app."
 
 
 def configure_local_environment() -> None:
@@ -76,6 +77,7 @@ class AppConfig:
     enable_thinking: bool = False
     temperature: float = 0.1
     max_tokens: int = 120
+    follow_up_max_tokens: int = 240
 
     excluded_processes: tuple[str, ...] = field(
         default_factory=lambda: (
@@ -180,6 +182,8 @@ def load_config(defaults: dict | None = None, *, prepare_environment: bool = Tru
         cfg.temperature = float(merged_data["temperature"])
     if "max_tokens" in merged_data:
         cfg.max_tokens = int(merged_data["max_tokens"])
+    if "follow_up_max_tokens" in merged_data:
+        cfg.follow_up_max_tokens = int(merged_data["follow_up_max_tokens"])
     if "excluded_processes" in merged_data:
         cfg.excluded_processes = tuple(
             str(name).strip().lower() for name in merged_data["excluded_processes"] if str(name).strip()
@@ -208,6 +212,7 @@ def save_user_config(cfg: AppConfig, *, root: Path = APP_ROOT) -> Path:
         "enable_thinking": cfg.enable_thinking,
         "temperature": cfg.temperature,
         "max_tokens": cfg.max_tokens,
+        "follow_up_max_tokens": cfg.follow_up_max_tokens,
         "excluded_processes": list(cfg.excluded_processes),
     }
     return update_user_config(payload, config_file=root / "data" / "config.json")
@@ -216,7 +221,9 @@ def save_user_config(cfg: AppConfig, *, root: Path = APP_ROOT) -> Path:
 def update_user_config(changes: dict, *, config_file: Path = USER_CONFIG_FILE) -> Path:
     """Merge preferences into the current file and publish a complete JSON document."""
     config_file.parent.mkdir(parents=True, exist_ok=True)
-    saved = json.loads(config_file.read_text(encoding="utf-8")) if config_file.exists() else {}
+    saved = {"_note": CONFIG_RESTART_NOTE}
+    if config_file.exists():
+        saved.update(json.loads(config_file.read_text(encoding="utf-8")))
     saved.update(changes)
     _rename_instant_mode_setting(saved)
     with tempfile.NamedTemporaryFile(dir=config_file.parent, delete=False) as temp:

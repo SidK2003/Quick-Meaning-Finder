@@ -15,7 +15,7 @@ After setup, lookups work offline. The app checks the whole selection against th
 1. Click **Download for Windows** at the top of this page.
 2. Double-click the file. Keep the suggested installation folder or click **Browse** to choose where setup should create a `QMF` subfolder. Setup keeps the executable, engine, model, settings, and cache in the installation folder.
 3. Choose **Qwen3.5 4B** (recommended, about 2.74 GB), **Qwen3.5 2B** (lower memory use, about 1.28 GB), or **Qwen3.5 9B Q6_K** (experimental, 7.46 GB), then select how you want explanations to open. The 9B model uses more RAM or VRAM while running and may be slow on CPU.
-4. Choose whether the app starts when you sign in to Windows or adds a desktop shortcut. You can turn off **Start on Windows Boot** from the tray menu at any time.
+4. The app is set to start when you sign in to Windows. Clear the checkbox during setup or turn off **Start on Windows Boot** from the tray menu at any time. You can also add a desktop shortcut during setup.
 5. When setup confirms the chosen model is ready, click **Close** to start the app. Look for the blue magnifying glass in the Windows system tray and select some text to try it.
 
 Setup restores its window when the installation succeeds or fails. If Windows keeps another app in front, the setup button flashes in the taskbar.
@@ -47,8 +47,8 @@ cd Quick-Meaning-Finder
 - Press `Ctrl+Shift+Space` to look up selected text in any mode.
 - Press `Ctrl+Alt+Shift+Space` to toggle **Instant Explain Mode**.
 - Use **Copy Selected Text** to copy your highlight or **Copy Answer** to copy the explanation.
-- Click **Save** to keep the selected text and explanation. Open **Saved Terms** from the tray to browse saves grouped by date, search the saved text and meanings, or sort alphabetically. Choose **Compact** or **Full meanings** to change how much text appears in the list.
-- Click **Ask a Follow-Up** after a result to ask one more question. The configured local model uses the original selection and its explanation to answer below it.
+- Click **Save** to keep the selected text and explanation. Open **Saved Terms** from the tray to browse saves grouped by date, search the saved text and meanings, or sort alphabetically. Expand an entry to see its source and copy the text or meaning. Choose **Compact** or **Full meanings** to change how much text appears in the list.
+- Click **Ask a Follow-Up** after a result to ask up to four questions in the same popup. Ask for simpler explanations, examples, or how a related idea works in practice. The local model uses the selected text and earlier turns as context. With long inputs, it uses the most recent turns that fit. **Copy Answer** and **Save** include completed replies.
 - Click **Retry with AI** to generate a fresh explanation for the current selection. This skips the dictionary and AI cache.
 - Right-click the tray icon to change modes at any time.
 - The tray menu shows the configured model's filename under **Configured model**, even when the model is unloaded.
@@ -59,7 +59,9 @@ Both the mouse trigger and the shortcut skip apps in `excluded_processes` and ex
 
 ## Settings
 
-Open `data/config.json` from the tray menu to change the hotkey, excluded apps, or idle timeout. The model unloads after 60 seconds of inactivity by default in both CPU and GPU modes. The tray menu also lets you clear the cache, unload the model, switch between CPU and GPU when available, and enable launch at sign-in.
+Open `data/config.json` from the tray menu to change the hotkey, excluded apps, or idle timeout. After saving manual edits, choose **Exit** from the tray menu and relaunch Quick Meaning Finder to apply them. The model unloads after 60 seconds of inactivity by default in both CPU and GPU modes. The tray menu also lets you clear the cache, unload the model, switch between CPU and GPU when available, and enable launch at sign-in.
+
+`max_tokens` sets the reply limit for the initial explanation. `follow_up_max_tokens` sets the limit for each follow-up reply.
 
 Saved terms and their window preferences are stored locally in `data/saved_terms.db`. The saved list is independent of the AI cache and stays in the installation folder if you uninstall the app. AI cache entries are reused when the configured model and lookup prompt match.
 

@@ -71,7 +71,7 @@ from .config import (
 from .dictionary import lookup_definition
 from .gpu_check import detect_nvidia_gpu, has_cuda_backend
 from .hotkey import GlobalHotkeyListener
-from .llm_client import LOOKUP_PROMPT_KEY, LlamaClient
+from .llm_client import LOOKUP_PROMPT_KEY, FollowUpHistory, LlamaClient, app_status_reply
 from .llm_server import LlamaServerManager
 from .mouse_hook import MouseSelectionMonitor
 from .popup_ui import MeaningPopupManager
@@ -465,11 +465,14 @@ class QuickMeaningApp:
 
     def _next_request(self) -> tuple[int, threading.Event]:
         with self._stream_lock:
-            if self._cancel_event is not None:
-                self._cancel_event.set()
-            self._request_counter += 1
-            self._cancel_event = threading.Event()
-            return self._request_counter, self._cancel_event
+            return self._next_request_locked()
+
+    def _next_request_locked(self) -> tuple[int, threading.Event]:
+        if self._cancel_event is not None:
+            self._cancel_event.set()
+        self._request_counter += 1
+        self._cancel_event = threading.Event()
+        return self._request_counter, self._cancel_event
 
     def _on_selection_candidate(
         self,
@@ -540,18 +543,20 @@ class QuickMeaningApp:
             daemon=True,
         ).start()
 
-    def _handle_follow_up(self, req_id: int, term: str, answer: str, question: str) -> bool:
+    def _handle_follow_up(
+        self, req_id: int, term: str, answer: str, question: str, history: FollowUpHistory,
+    ) -> int | None:
         with self._stream_lock:
-            cancel_event = self._cancel_event
-            if req_id != self._request_counter or cancel_event is None or cancel_event.is_set():
-                return False
+            if req_id != self._request_counter or self._cancel_event is None or self._cancel_event.is_set():
+                return None
+            request_id, cancel_event = self._next_request_locked()
         threading.Thread(
             target=self._run_stream_worker,
-            args=(req_id, term, cancel_event),
-            kwargs={"follow_up": (answer, question)},
+            args=(request_id, term, cancel_event),
+            kwargs={"follow_up": (answer, question), "history": history},
             daemon=True,
         ).start()
-        return True
+        return request_id
 
     def _start_lookup(self, term: str, x: int, y: int, original_text: str | None = None) -> None:
         req_id, cancel_event = self._next_request()
@@ -571,6 +576,7 @@ class QuickMeaningApp:
         *,
         retry_with_ai: bool = False,
         follow_up: tuple[str, str] | None = None,
+        history: FollowUpHistory = (),
     ) -> None:
         """Check the dictionary and AI cache before starting the local model."""
         try:
@@ -582,40 +588,49 @@ class QuickMeaningApp:
                 if cancel_event.is_set():
                     return
                 if definition:
-                    self.popup.post_lookup_result(req_id, definition, "Dictionary")
+                    self.popup.post_lookup_result(req_id, definition, "Dictionary", source="Dictionary")
                     return
 
             with self._model_lock:
                 model_path = self.config.model_path
             model_name = model_path.name
+            prompt = term if follow_up is None else follow_up[1]
+            source = next(
+                (
+                    preset["name"] for preset in MODEL_PRESETS.values()
+                    if preset["filename"].casefold() == model_name.casefold()
+                ),
+                model_path.stem,
+            )
+            if app_status_reply(prompt) is not None:
+                source = "Quick Meaning Finder"
             if self.cache is not None and use_lookup_sources:
                 cached = self.cache.get(term, model_name)
                 if cancel_event.is_set():
                     return
                 if cached:
-                    self.popup.post_lookup_result(req_id, cached, "Cached AI")
+                    self.popup.post_lookup_result(req_id, cached, "Cached AI", source=source)
                     return
-
-            with self._model_lock:
-                if cancel_event.is_set() or model_path != self.config.model_path:
-                    return
-                self.server.ensure_running(
-                    status_callback=lambda msg: self.popup.post_status(req_id, msg)
-                )
-            if cancel_event.is_set():
-                return
-
-            if use_lookup_sources:
-                self.popup.post_begin_stream(req_id)
-            self.popup.post_status(req_id, "Streaming...")
 
             collected: list[str] = []
             with self.server.use():
+                with self._model_lock:
+                    if cancel_event.is_set() or model_path != self.config.model_path:
+                        return
+                    self.server.ensure_running(
+                        status_callback=lambda msg: self.popup.post_status(req_id, msg)
+                    )
+                if cancel_event.is_set():
+                    return
+
+                if use_lookup_sources:
+                    self.popup.post_begin_stream(req_id)
+                self.popup.post_status(req_id, "Streaming...")
                 if follow_up is None:
                     tokens = self.client.stream_explanation(term, cancel_event=cancel_event)
                 else:
                     answer, question = follow_up
-                    tokens = self.client.stream_follow_up(term, answer, question, cancel_event)
+                    tokens = self.client.stream_follow_up(term, answer, question, cancel_event, history=history)
                 for token in tokens:
                     if cancel_event.is_set():
                         return
@@ -629,7 +644,7 @@ class QuickMeaningApp:
                 if self.cache is not None and follow_up is None:
                     self.cache.put(term, model_name, full_answer)
                     self._refresh_tray()
-                self.popup.post_done(req_id)
+                self.popup.post_done(req_id, source=source)
 
         except Exception as err:
             if not cancel_event.is_set():
