@@ -6,7 +6,7 @@ Quick Meaning Finder is a Windows tray app that explains selected words, phrases
 
 ![Quick Meaning Finder demo](assets/workingdemo.gif)
 
-After setup, lookups work offline. The app checks the whole selection against the built-in English dictionary, then checks for a saved AI answer from the configured model. It loads the local model only when it needs a fresh AI answer. The model unloads after 150 seconds of inactivity by default.
+After setup, lookups work offline. The app checks the whole selection against the built-in English dictionary, then checks for a saved AI answer from the configured model. It loads the local model only when it needs a fresh AI answer. The model unloads after 60 seconds of inactivity by default.
 
 ## Setup
 
@@ -59,7 +59,7 @@ Both the mouse trigger and the shortcut skip apps in `excluded_processes` and ex
 
 ## Settings
 
-Open `data/config.json` from the tray menu to change the hotkey, excluded apps, or idle timeout. After saving manual edits, choose **Exit** from the tray menu and relaunch Quick Meaning Finder to apply them. The model unloads after 150 seconds of inactivity by default in both CPU and GPU modes. The tray menu also lets you clear the cache, unload the model, switch between CPU and GPU when available, and enable launch at sign-in.
+Open `data/config.json` from the tray menu to change the hotkey, excluded apps, or idle timeout. After saving manual edits, choose **Exit** from the tray menu and relaunch Quick Meaning Finder to apply them. The model unloads after 60 seconds of inactivity by default in both CPU and GPU modes. The tray menu also lets you clear the cache, unload the model, switch between CPU and GPU when available, and enable launch at sign-in.
 
 `max_tokens` sets the reply limit for the initial explanation. `follow_up_max_tokens` sets the limit for each follow-up reply.
 
