@@ -16,6 +16,7 @@ import webbrowser
 
 from scripts.download_llm import EXPERIMENTAL_MODEL, MODEL_PRESETS, SETUP_MODEL_PRESETS, download_llama_server, download_model
 
+from . import __version__
 from .autostart import set_autostart
 from .config import APP_ROOT, DEFAULT_INSTALL_FOLDER, MODELS_DIR, REGISTERED_INSTALL_FOLDER, AppConfig, save_user_config
 from .install_location import (
@@ -103,7 +104,7 @@ def run_first_setup(config: AppConfig, *, choose_folder: bool = False) -> Path |
     content = ttk.Frame(window, padding=(24, 20))
     content.grid(sticky="nsew")
     content.columnconfigure(0, weight=1)
-    ttk.Label(content, text="Quick Meaning Finder", style="SetupTitle.TLabel").grid(sticky="w")
+    ttk.Label(content, text=f"Quick Meaning Finder {__version__}", style="SetupTitle.TLabel").grid(sticky="w")
     recovering_installation = choose_folder and REGISTERED_INSTALL_FOLDER is not None
     instructions = "Once installed, look for the blue magnifying glass icon in your system tray."
     if recovering_installation:

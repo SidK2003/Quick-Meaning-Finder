@@ -18,6 +18,8 @@ import pystray
 
 from scripts.download_llm import MODEL_PRESETS, SETUP_MODEL_PRESETS
 
+from . import __version__
+
 
 def _format_bytes(size: int) -> str:
     if size < 1024:
@@ -189,6 +191,7 @@ class TrayController:
                 self._handle_open_settings,
             ),
             pystray.Menu.SEPARATOR,
+            pystray.MenuItem(f"Version {__version__}", None, enabled=False),
             pystray.MenuItem("Exit", self._handle_exit),
         )
 

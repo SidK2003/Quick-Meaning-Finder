@@ -4,6 +4,7 @@
 
 - Drag any edge or corner of the explanation popup to resize it. The text rewraps as you drag, and the size applies to the current lookup.
 - Windows setup shows each model’s download size and updates the description when you select a model. The completion screen confirms the installation and provides a **Launch Quick Meaning Finder** button.
+- The setup header and system tray menu show the app version.
 - The local model now unloads after 150 seconds of inactivity by default. A saved idle timeout takes precedence.
 
 ### Install or update
