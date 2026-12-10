@@ -24,9 +24,9 @@ The executable supports 64-bit Windows 10 and 11 and bundles the Python runtime 
 
 If setup reports a missing Windows library, use the link in the setup window to install Microsoft Visual C++ Redistributable (x64), then retry.
 
-To update an existing installation, exit Quick Meaning Finder from the system tray. Copy the new `installQMF.exe` into the installation folder as `QuickMeaningFinder.exe`, replacing the old executable. Your settings, downloaded models, and AI cache stay in that folder.
+To update existing installation, first uninstall everything, download new release and install again (sounds kind of dumb Ik)
 
-To uninstall, double-click **Uninstall.exe** in the installation folder and confirm. It closes Quick Meaning Finder and removes the saved Windows installation record, downloaded models, settings, cache, startup entry, and desktop shortcut. To update **Uninstall.exe** in an existing installation, exit from the system tray and open the latest downloaded **installQMF.exe** once.
+To uninstall, double-click **Uninstall.exe** in the installation folder and confirm. It closes Quick Meaning Finder and removes everything.
 
 ### Run from source
 
