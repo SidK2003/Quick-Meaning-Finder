@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.4.1
+
+- Added dark mode to Windows setup and the tray menu. Setup uses clear checkmarks, radio indicators, and keyboard focus highlights. Windows contrast themes keep their system colors.
+- Follow-up replies now default to one short sentence and follow the format you ask for. The highlighted text is the main source for facts about the passage.
+
+### Install or update
+
+Download `installQMF.exe` from the release assets. For a fresh installation, run the installer. To update an existing installation, exit Quick Meaning Finder from the tray, copy the installer over `QuickMeaningFinder.exe` in the installation folder, and launch it again.
+
+See the [README](README.md) for setup and usage.
+
 ## v1.4.0
 
 - Drag any edge or corner of the explanation popup to resize it. The text rewraps as you drag, and the size applies to the current lookup.

@@ -22,6 +22,8 @@ from .config import APP_ROOT, DEFAULT_INSTALL_FOLDER, MODELS_DIR, REGISTERED_INS
 from .install_location import (
     EXECUTABLE_NAME, UNINSTALLER_NAME, create_desktop_shortcut, install_executable, remember_install_folder,
 )
+from .ui_style import BG_CARD, style_dark_setup
+from .windows_theme import darken_window_frame, high_contrast_enabled
 
 
 VISUAL_CPP_DOWNLOADS = "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist"
@@ -97,11 +99,22 @@ def run_first_setup(config: AppConfig, *, choose_folder: bool = False) -> Path |
     window.title(SETUP_TITLE)
     window.resizable(False, False)
     style = ttk.Style(window)
+    if not high_contrast_enabled():
+        window.configure(background=BG_CARD)
+        style_dark_setup(style)
+
+        def style_title_bar(event: tk.Event) -> None:
+            if event.widget is window:
+                hwnd = _user32.GetAncestor(window.winfo_id(), GA_ROOT)
+                if hwnd:
+                    darken_window_frame(hwnd)
+
+        window.bind("<Map>", style_title_bar)
     style.configure(".", font=("Segoe UI", 10))
     style.configure("SetupTitle.TLabel", font=("Segoe UI", 18, "bold"))
     text_wrap = window.winfo_pixels("5i")
 
-    content = ttk.Frame(window, padding=(24, 20))
+    content = ttk.Frame(window, padding=(24, 16))
     content.grid(sticky="nsew")
     content.columnconfigure(0, weight=1)
     ttk.Label(content, text=f"Quick Meaning Finder {__version__}", style="SetupTitle.TLabel").grid(sticky="w")
@@ -113,6 +126,7 @@ def run_first_setup(config: AppConfig, *, choose_folder: bool = False) -> Path |
         content,
         text=instructions,
         wraplength=text_wrap,
+        style="SetupHint.TLabel",
     ).grid(sticky="w", pady=(4, 16))
 
     controls = []
@@ -174,7 +188,7 @@ def run_first_setup(config: AppConfig, *, choose_folder: bool = False) -> Path |
     def update_model_description() -> None:
         model_description.set(model_options[model.get()][1])
 
-    description_label = ttk.Label(models, wraplength=text_wrap)
+    description_label = ttk.Label(models, wraplength=text_wrap, style="SetupHint.TLabel")
     description_width = description_height = 0
     for key, (label, description) in model_options.items():
         choice = ttk.Radiobutton(models, text=label, value=key, variable=model, command=update_model_description)
@@ -193,10 +207,11 @@ def run_first_setup(config: AppConfig, *, choose_folder: bool = False) -> Path |
         models,
         text="Internet is required for setup only. All explanations work offline afterward.",
         wraplength=text_wrap,
+        style="SetupHint.TLabel",
     ).grid(sticky="w", pady=(5, 0))
 
     modes = ttk.LabelFrame(content, text="How would you like to get explanations?", padding=(12, 8))
-    modes.grid(sticky="ew", pady=(12, 14))
+    modes.grid(sticky="ew", pady=(10, 12))
     mode = tk.StringVar(window, "hotkey")
     if config.auto_float_button:
         mode.set("instant" if config.instant_explain_mode else "button")
@@ -213,6 +228,7 @@ def run_first_setup(config: AppConfig, *, choose_folder: bool = False) -> Path |
         modes,
         text="The keyboard shortcut works in all modes. You can switch modes anytime from the system tray.",
         wraplength=text_wrap,
+        style="SetupHint.TLabel",
     ).grid(sticky="w", pady=(5, 0))
 
     start_on_sign_in = tk.BooleanVar(window, True)
@@ -226,7 +242,7 @@ def run_first_setup(config: AppConfig, *, choose_folder: bool = False) -> Path |
         startup.grid(sticky="w")
         ttk.Label(
             launch_options, text="You can change this anytime from the system tray.",
-            wraplength=text_wrap,
+            wraplength=text_wrap, style="SetupHint.TLabel",
         ).grid(sticky="w", padx=(22, 0), pady=(0, 3))
         desktop = ttk.Checkbutton(launch_options, text="Create a desktop shortcut", variable=desktop_shortcut)
         desktop.grid(sticky="w")
@@ -237,7 +253,7 @@ def run_first_setup(config: AppConfig, *, choose_folder: bool = False) -> Path |
     progress_row = content.grid_size()[1]
     progress = ttk.Progressbar(content, maximum=100)
     buttons = ttk.Frame(content)
-    buttons.grid(row=progress_row + 1, column=0, sticky="e", pady=(12, 0))
+    buttons.grid(row=progress_row + 1, column=0, sticky="e", pady=(10, 0))
 
     events = SimpleQueue()
     cancelled = Event()
@@ -326,7 +342,9 @@ def run_first_setup(config: AppConfig, *, choose_folder: bool = False) -> Path |
             text="After launch, look for the blue magnifying glass icon in your system tray.",
             wraplength=text_wrap,
         ).grid(sticky="w")
-        launch_button = ttk.Button(content, text="Launch Quick Meaning Finder", command=window.destroy)
+        launch_button = ttk.Button(
+            content, text="Launch Quick Meaning Finder", command=window.destroy, style="SetupPrimary.TButton",
+        )
         launch_button.grid(sticky="e", pady=(16, 0))
         launch_button.focus_set()
         window.protocol("WM_DELETE_WINDOW", window.destroy)
@@ -419,7 +437,7 @@ def run_first_setup(config: AppConfig, *, choose_folder: bool = False) -> Path |
         cancel_button.state(["disabled"])
         status.set("Cancelling setup…")
 
-    start_button = ttk.Button(buttons, text="Install & launch", command=start)
+    start_button = ttk.Button(buttons, text="Install & launch", command=start, style="SetupPrimary.TButton")
     start_button.pack(side="right", padx=(8, 0))
     cancel_button = ttk.Button(buttons, text="Cancel", command=close)
     cancel_button.pack(side="right")

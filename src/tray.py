@@ -19,6 +19,7 @@ import pystray
 from scripts.download_llm import MODEL_PRESETS, SETUP_MODEL_PRESETS
 
 from . import __version__
+from .windows_theme import prefer_dark_menus
 
 
 def _format_bytes(size: int) -> str:
@@ -116,6 +117,7 @@ class TrayController:
         if self._icon is not None:
             return
 
+        prefer_dark_menus()
         menu = pystray.Menu(
             pystray.MenuItem(
                 self._status_header_label,

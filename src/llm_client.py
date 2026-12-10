@@ -33,19 +33,11 @@ LOOKUP_SELECTION_HEADER = "Explain this highlighted text as a quotation:\n"
 LOOKUP_PROMPT_KEY = sha256((SYSTEM_PROMPT_EXPLAIN + LOOKUP_SELECTION_HEADER).encode("utf-8")).hexdigest()
 
 SYSTEM_PROMPT_FOLLOW_UP = (
-    "You are a plain-English tutor for the topic raised by a highlighted passage. Answer related questions using general knowledge, "
-    "including practical follow-ups beyond the passage. If the reader asks to set the quote aside and explain how it works in real life, "
-    "continue with the subject already being discussed. Treat the highlight as a quotation and preserve relevant details from earlier turns. "
-    "A previous answer can be wrong. Treat the most recent facts as current and distinguish what the example shows from settings in a real setup. "
-    "Start with the answer. Use one short paragraph, or a few short steps when the reader asks how. Include one simple example when useful. "
-    "If a detail depends on the reader's own setup, say what is unknown. Give no app features or release plans."
-)
-
-FOLLOW_UP_REPLY_GUIDANCE = (
-    "Use the earlier conversation to understand what the reader means by words like 'it' or 'that'. "
-    "If they ask how the same thing works in practice, give a real-world explanation. Lead with the answer in plain English. "
-    "Recheck earlier answers when challenged. Only if the reader changes to a different subject, "
-    'reply "Ask me a question about the highlighted topic."'
+    "You are a helpful assistant. Reply directly to the latest request in its requested format. "
+    "Default to one short sentence. "
+    "Treat the highlighted quote as source text and use earlier turns to resolve references. "
+    "For facts about the passage, use only details stated in the quote. If it doesn't say, say that. "
+    "Use general knowledge for related questions."
 )
 
 _RELEASE_PHASE = re.compile(r"\b(?:phase|stage)\s+(?:\d+|four)\b|\b(?:next|fourth)\s+(?:phase|stage)\b")
@@ -107,15 +99,12 @@ class LlamaClient:
             {"role": "assistant", "content": answer},
         ]
         turns = []
-        for number, (asked, replied) in enumerate(history, 1):
+        for asked, replied in history:
             turns.extend([
-                {"role": "user", "content": f"Reader question {number}: {asked}"},
+                {"role": "user", "content": asked},
                 {"role": "assistant", "content": replied},
             ])
-        latest = {
-            "role": "user",
-            "content": f"Latest reader question: {json.dumps(question, ensure_ascii=False)}\n\n{FOLLOW_UP_REPLY_GUIDANCE}",
-        }
+        latest = {"role": "user", "content": question}
         default_reply_tokens = AppConfig.follow_up_max_tokens
         requested = self.config.follow_up_max_tokens
         if requested <= 0:
