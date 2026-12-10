@@ -6,7 +6,7 @@ Quick Meaning Finder is a Windows tray app that explains selected words, phrases
 
 ![Quick Meaning Finder demo](assets/workingdemo.gif)
 
-After setup, lookups work offline. The app checks the whole selection against the built-in English dictionary, then checks for a saved AI answer from the configured model. It loads the local model only when it needs a fresh AI answer. The model unloads after 60 seconds of inactivity by default.
+After setup, lookups work offline. The app checks the whole selection against the built-in English dictionary, then checks for a saved AI answer from the configured model. It loads the local model only when it needs a fresh AI answer. The model unloads after 150 seconds of inactivity by default.
 
 ## Setup
 
