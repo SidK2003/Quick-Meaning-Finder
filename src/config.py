@@ -64,7 +64,7 @@ class AppConfig:
     # 99 = Eco-GPU (RTX 4070 Super), 0 = CPU-only (0 MB VRAM)
     gpu_layers: int = 99
     context_size: int = 2048
-    idle_unload_seconds: int = 60
+    idle_unload_seconds: int = 150
 
     hotkey: str = "Ctrl+Shift+Space"
     auto_float_button: bool = True

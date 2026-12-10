@@ -17,7 +17,7 @@ from ctypes import wintypes
 import queue
 import sqlite3
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import font, messagebox
 from typing import Callable
 
 from .capture import CapturedSelection
@@ -33,6 +33,7 @@ from .ui_style import (
 # Dimensions for the dark floating card
 # ---------------------------------------------------------------------------
 CARD_WIDTH = 360
+RESIZE_BORDER = 5
 MIN_TEXT_LINES = 3
 MAX_TEXT_LINES = 11
 MAX_QUESTION_CHARS = 400
@@ -181,6 +182,8 @@ class MeaningPopupManager:
         self._popup: tk.Toplevel | None = None
         self._popup_hwnd: int | None = None
         self._drag_offset: tuple[int, int] | None = None
+        self._resize_origin: tuple[int, int, int, int, int, int] | None = None
+        self._manually_resized = False
         self._text_box: tk.Text | None = None
         self._term_label: tk.Label | None = None
         self._status_label: tk.Label | None = None
@@ -412,6 +415,8 @@ class MeaningPopupManager:
         self._answer_source = None
         self._is_pinned = False
         self._drag_offset = None
+        self._resize_origin = None
+        self._manually_resized = False
 
         if self._popup is None or not self._popup.winfo_exists():
             self._build_popup_window()
@@ -441,11 +446,27 @@ class MeaningPopupManager:
         win.withdraw()
         win.overrideredirect(True)
         win.attributes("-topmost", True)
-        win.configure(bg=BORDER_COLOR)
-
-        # Inner container gives a crisp 1px border around the dark card
+        win.configure(
+            bg=BG_CARD, highlightthickness=1,
+            highlightbackground=BORDER_COLOR, highlightcolor=BORDER_COLOR,
+        )
+        win.rowconfigure(1, weight=1)
+        win.columnconfigure(1, weight=1)
         card = tk.Frame(win, bg=BG_CARD)
-        card.pack(fill="both", expand=True, padx=1, pady=1)
+        card.grid(row=1, column=1, sticky="nsew")
+
+        # A thin gutter around the card keeps resize gestures off the controls.
+        for horizontal, vertical, cursor in (
+            (-1, 0, "size_we"), (1, 0, "size_we"),
+            (0, -1, "size_ns"), (0, 1, "size_ns"),
+            (-1, -1, "size_nw_se"), (1, 1, "size_nw_se"),
+            (1, -1, "size_ne_sw"), (-1, 1, "size_ne_sw"),
+        ):
+            grip = tk.Frame(win, bg=BG_CARD, width=RESIZE_BORDER, height=RESIZE_BORDER, cursor=cursor)
+            grip.grid(row=vertical + 1, column=horizontal + 1, sticky="nsew")
+            grip.bind("<ButtonPress-1>", self._start_resize)
+            grip.bind("<B1-Motion>", lambda event, x=horizontal, y=vertical: self._resize_popup(event, x, y))
+            grip.bind("<ButtonRelease-1>", self._end_resize)
 
         # --- Header (draggable) ---
         header = tk.Frame(card, bg=BG_HEADER, height=34)
@@ -460,7 +481,6 @@ class MeaningPopupManager:
             font=("Segoe UI", 10, "bold"),
             anchor="w",
         )
-        self._term_label.pack(side="left", fill="x", expand=True, padx=(12, 6))
 
         close_btn = tk.Button(
             header,
@@ -492,6 +512,7 @@ class MeaningPopupManager:
             cursor="hand2",
         )
         self._pin_btn.pack(side="right", padx=4, pady=5)
+        self._term_label.pack(side="left", fill="x", expand=True, padx=(12, 6))
 
         for widget in (header, self._term_label):
             widget.bind("<ButtonPress-1>", self._start_drag)
@@ -500,7 +521,6 @@ class MeaningPopupManager:
 
         # --- Body (auto-sizing explanation text) ---
         body_frame = tk.Frame(card, bg=BG_CARD)
-        body_frame.pack(fill="both", expand=True, padx=12, pady=(10, 8))
 
         self._text_box = tk.Text(
             body_frame,
@@ -516,6 +536,9 @@ class MeaningPopupManager:
             padx=2,
             pady=2,
         )
+        body_font = font.Font(root=win, font=self._text_box.cget("font"))
+        self._text_line_height = body_font.metrics("linespace")
+        self._text_box.bind("<Map>", lambda _event: self._resize_to_fit_text())
         self._text_box.tag_configure("muted", foreground=TEXT_MUTED)
         self._text_box.tag_configure("warn", foreground=TEXT_WARNING)
         self._text_box.tag_configure("question", foreground=TEXT_PRIMARY, font=("Segoe UI", 10, "bold"))
@@ -539,7 +562,7 @@ class MeaningPopupManager:
         self._ask_btn.grid(row=1, column=1, padx=(6, 0), sticky="ns")
 
         self._actions_frame = tk.Frame(card, bg=BG_CARD)
-        self._actions_frame.pack(fill="x", padx=10, pady=(0, 6))
+        self._actions_frame.pack(side="bottom", fill="x", padx=10, pady=(0, 6))
         footer = self._actions_frame
         divider = tk.Frame(footer, bg=BORDER_COLOR, height=1)
         divider.pack(fill="x", pady=(0, 6))
@@ -567,8 +590,10 @@ class MeaningPopupManager:
             fg=TEXT_MUTED,
             font=("Segoe UI", 8),
             anchor="e",
+            width=20,
         )
         self._status_label.pack(side="right", fill="x", expand=True)
+        body_frame.pack(fill="both", expand=True, padx=12, pady=(10, 8))
 
         win.bind("<KeyPress>", self._on_popup_key)
         win.bind("<FocusOut>", self._on_focus_out)
@@ -582,41 +607,45 @@ class MeaningPopupManager:
             return
         self._popup.update_idletasks()
 
-        est_height = max(160, self._popup.winfo_reqheight())
+        width = max(CARD_WIDTH, self._popup.winfo_reqwidth())
+        height = self._popup.winfo_reqheight()
         left, top, right, bottom = _get_work_area_for_point(x, y)
 
         pos_x = x + 14
         pos_y = y + 18
 
-        if pos_x + CARD_WIDTH > right - 8:
-            pos_x = max(left + 8, x - CARD_WIDTH - 10)
-        if pos_y + est_height > bottom - 8:
-            pos_y = max(top + 8, y - est_height - 14)
+        if pos_x + width > right - 8:
+            pos_x = max(left + 8, x - width - 10)
+        if pos_y + height > bottom - 8:
+            pos_y = max(top + 8, y - height - 14)
 
-        self._popup.geometry(f"{CARD_WIDTH}x{est_height}+{pos_x}+{pos_y}")
+        self._popup.geometry(f"{width}x{height}+{pos_x}+{pos_y}")
 
-    def _resize_to_fit_text(self) -> None:
+    def _resize_to_fit_text(self, *, layout_changed: bool = False) -> None:
         """Grow or shrink the popup card smoothly as streamed lines appear."""
-        if not self._popup or not self._text_box:
+        win = self._popup
+        if not win or not self._text_box or not self._text_box.winfo_ismapped() or self._resize_origin is not None:
             return
-        try:
-            display_lines = self._text_box.count("1.0", "end-1c", "displaylines")
-            line_count = int(display_lines[0]) if display_lines else MIN_TEXT_LINES
-        except Exception:
-            line_count = MIN_TEXT_LINES
+        if self._manually_resized and not layout_changed:
+            return
 
-        clamped_lines = max(MIN_TEXT_LINES, min(MAX_TEXT_LINES, line_count + 1))
-        self._text_box.config(height=clamped_lines)
-        self._popup.update_idletasks()
+        win.update_idletasks()
+        new_h = win.winfo_reqheight()
+        if self._manually_resized:
+            if new_h <= win.winfo_height():
+                return
+        else:
+            display_lines = self._text_box.count("1.0", "end-1c", "displaylines")
+            line_count = int(display_lines[0]) + 1 if display_lines else MIN_TEXT_LINES
+            clamped_lines = max(MIN_TEXT_LINES, min(MAX_TEXT_LINES, line_count))
+            new_h += (clamped_lines - MIN_TEXT_LINES) * self._text_line_height
 
         # Re-clamp height on screen without jumping horizontally
-        x = self._popup.winfo_x()
-        y = self._popup.winfo_y()
-        new_h = self._popup.winfo_reqheight()
+        x, y = win.winfo_x(), win.winfo_y()
         _, top, _, bottom = _get_work_area_for_point(x, y)
         if y + new_h > bottom - 8:
             y = max(top + 8, bottom - new_h - 8)
-        self._popup.geometry(f"{CARD_WIDTH}x{new_h}+{x}+{y}")
+        win.geometry(f"{win.winfo_width()}x{new_h}+{x}+{y}")
 
     def _replace_body_text(self, text: str, tag: str = "") -> None:
         if not self._text_box:
@@ -797,9 +826,9 @@ class MeaningPopupManager:
             return
         self._editing_follow_up = True
         self._follow_up_btn.config(text="Close Question")
-        self._follow_up_frame.pack(fill="x", padx=10, pady=(0, 8), before=self._actions_frame)
+        self._follow_up_frame.pack(side="bottom", fill="x", padx=10, pady=(0, 8), after=self._actions_frame)
         self._follow_up_entry.focus_set()
-        self._resize_to_fit_text()
+        self._resize_to_fit_text(layout_changed=True)
 
     def _hide_follow_up(self) -> None:
         self._editing_follow_up = False
@@ -882,6 +911,37 @@ class MeaningPopupManager:
     def _end_drag(self, _event: tk.Event) -> None:
         self._drag_offset = None
 
+    def _start_resize(self, event: tk.Event) -> None:
+        win = self._popup
+        if win is not None:
+            self._resize_origin = (
+                event.x_root, event.y_root, win.winfo_x(), win.winfo_y(), win.winfo_width(), win.winfo_height(),
+            )
+
+    def _resize_popup(self, event: tk.Event, horizontal: int, vertical: int) -> None:
+        win = self._popup
+        if win is None or self._resize_origin is None:
+            return
+        mouse_x, mouse_y, x, y, width, height = self._resize_origin
+        new_w, new_h = width, height
+        if horizontal:
+            new_w = max(CARD_WIDTH, win.winfo_reqwidth(), width + horizontal * (event.x_root - mouse_x))
+        if vertical:
+            new_h = max(win.winfo_reqheight(), height + vertical * (event.y_root - mouse_y))
+        if not self._manually_resized and (new_w, new_h) == (width, height):
+            return
+
+        self._manually_resized = True
+        if horizontal < 0:
+            x += width - new_w
+        if vertical < 0:
+            y += height - new_h
+        win.geometry(f"{new_w}x{new_h}+{x}+{y}")
+
+    def _end_resize(self, _event: tk.Event) -> None:
+        self._resize_origin = None
+        self._resize_to_fit_text()
+
     def _on_popup_key(self, event: tk.Event) -> str | None:
         if self._editing_follow_up:
             if event.keysym == "Escape":
@@ -915,6 +975,7 @@ class MeaningPopupManager:
             self._popup = None
             self._popup_hwnd = None
             self._drag_offset = None
+            self._resize_origin = None
             self._current_request_id = 0
             self._current_term = self._original_text = self._current_answer = ""
             self._answer_source = None

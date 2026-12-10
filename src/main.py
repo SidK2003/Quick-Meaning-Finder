@@ -18,9 +18,7 @@ Phase 3 adds daily-driver polish:
 # (Note: If you open Settings from the system tray to create `data/config.json`,
 # values in `data/config.json` take priority and persist across restarts.)
 # ==============================================================================
-IDLE_UNLOAD_SECONDS = (
-    60  # Unload the model after 60 seconds of idle time (0 = stay loaded)
-)
+IDLE_UNLOAD_SECONDS = 150  # Unload after 150 seconds of inactivity (0 = stay loaded)
 HOTKEY = "Ctrl+Shift+Space"  # Manual shortcut to explain highlighted text anytime
 INSTANT_EXPLAIN_HOTKEY = "Ctrl+Alt+Shift+Space"
 AUTO_FLOAT_BUTTON = (

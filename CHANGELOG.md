@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.4.0
+
+- Drag any edge or corner of the explanation popup to resize it. The text rewraps as you drag, and the size applies to the current lookup.
+- Windows setup shows each model’s download size and updates the description when you select a model. The completion screen confirms the installation and provides a **Launch Quick Meaning Finder** button.
+- The local model now unloads after 150 seconds of inactivity by default. A saved idle timeout takes precedence.
+
+### Install or update
+
+Download `installQMF.exe` from the release assets. For a fresh installation, run the installer. To update an existing installation, exit Quick Meaning Finder from the tray, copy the installer over `QuickMeaningFinder.exe` in the installation folder, and launch it again.
+
+See the [README](README.md) for setup and usage.
+
 ## v1.3.0
 
 - Ask up to four follow-up questions in the explanation popup. Ask for a simpler explanation, a practical example, or how a related idea works. The conversation continues after the model unloads while idle. **Copy Answer** and **Save** include the completed conversation.

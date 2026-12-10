@@ -6,7 +6,7 @@ Quick Meaning Finder is a Windows tray app that explains selected words, phrases
 
 ![Quick Meaning Finder demo](assets/workingdemo.gif)
 
-After setup, lookups work offline. The app checks the whole selection against the built-in English dictionary, then checks for a saved AI answer from the configured model. It loads the local model only when it needs a fresh AI answer. The model unloads after 60 seconds of inactivity by default.
+After setup, lookups work offline. The app checks the whole selection against the built-in English dictionary, then checks for a saved AI answer from the configured model. It loads the local model only when it needs a fresh AI answer. The model unloads after 150 seconds of inactivity by default.
 
 ## Setup
 
@@ -16,7 +16,7 @@ After setup, lookups work offline. The app checks the whole selection against th
 2. Double-click the file. Keep the suggested installation folder or click **Browse** to choose where setup should create a `QMF` subfolder. Setup keeps the executable, engine, model, settings, and cache in the installation folder.
 3. Choose **Qwen3.5 4B** (recommended, about 2.74 GB), **Qwen3.5 2B** (lower memory use, about 1.28 GB), or **Qwen3.5 9B Q6_K** (experimental, 7.46 GB), then select how you want explanations to open. The 9B model uses more RAM or VRAM while running and may be slow on CPU.
 4. The app is set to start when you sign in to Windows. Clear the checkbox during setup or turn off **Start on Windows Boot** from the tray menu at any time. You can also add a desktop shortcut during setup.
-5. When setup confirms the chosen model is ready, click **Close** to start the app. Look for the blue magnifying glass in the Windows system tray and select some text to try it.
+5. When setup confirms the installation is complete, click **Launch Quick Meaning Finder**. Look for the blue magnifying glass in the Windows system tray and select some text to try it.
 
 Setup restores its window when the installation succeeds or fails. If Windows keeps another app in front, the setup button flashes in the taskbar.
 
@@ -59,7 +59,7 @@ Both the mouse trigger and the shortcut skip apps in `excluded_processes` and ex
 
 ## Settings
 
-Open `data/config.json` from the tray menu to change the hotkey, excluded apps, or idle timeout. After saving manual edits, choose **Exit** from the tray menu and relaunch Quick Meaning Finder to apply them. The model unloads after 60 seconds of inactivity by default in both CPU and GPU modes. The tray menu also lets you clear the cache, unload the model, switch between CPU and GPU when available, and enable launch at sign-in.
+Open `data/config.json` from the tray menu to change the hotkey, excluded apps, or idle timeout. After saving manual edits, choose **Exit** from the tray menu and relaunch Quick Meaning Finder to apply them. The model unloads after 150 seconds of inactivity by default in both CPU and GPU modes. The tray menu also lets you clear the cache, unload the model, switch between CPU and GPU when available, and enable launch at sign-in.
 
 `max_tokens` sets the reply limit for the initial explanation. `follow_up_max_tokens` sets the limit for each follow-up reply.
 
