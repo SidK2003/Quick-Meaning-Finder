@@ -79,3 +79,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build_windows.ps1
 The build prepares and bundles the offline dictionary, then writes `dist/installQMF.exe`. The first build needs internet access to fetch the pinned WordNet release. You can also build it on demand with the [GitHub Actions workflow](.github/workflows/windows-build.yml).
 
 The dictionary uses Open English WordNet 2025 and Princeton WordNet. [Attribution and license notices](assets/wordnet/NOTICE.txt)
+
+## Limitation found
+
+In some apps, Quick Meaning Finder briefly uses the clipboard to read highlighted text. Plain text is restored afterward. Copied images, files, and rich formatting may be lost
