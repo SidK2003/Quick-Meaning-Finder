@@ -42,6 +42,16 @@ class CaptureTests(unittest.TestCase):
         self.snapshot.assert_not_called()
         self.send.assert_not_called()
 
+    def test_long_manual_selection_keeps_ending_but_instant_explain_skips_it(self):
+        prefix = "shared text " * 40
+        for ending in ("Monday", "Friday"):
+            self.uia.return_value = prefix + "\r\n" + ending
+            selection, reason = self.read()
+            self.assertIsNone(reason)
+            self.assertEqual(selection.lookup_text, prefix + ending)
+            self.assertEqual(selection.original_text, self.uia.return_value)
+            self.assertFalse(capture.is_meaningful_selection(selection.lookup_text))
+
     def test_focus_change_during_direct_read_discards_selection(self):
         for text in ("stale selection", None):
             with self.subTest(text=text):

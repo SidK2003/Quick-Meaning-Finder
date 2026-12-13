@@ -1,0 +1,148 @@
+"""Exercise lookup, streaming and caching without starting the model or the tray."""
+
+from contextlib import nullcontext
+import json
+from pathlib import Path
+import sys
+import threading
+import unittest
+from unittest.mock import Mock, patch
+
+from src.cache_db import DefinitionCache
+from src.config import AppConfig
+from src.llm_client import LlamaClient
+
+if sys.platform == "win32":
+    from src.main import QuickMeaningApp
+
+
+class CacheTests(unittest.TestCase):
+    def setUp(self):
+        self.cache = DefinitionCache(Path(":memory:"), prompt_key="prompt")
+        self.addCleanup(self.cache.close)
+
+    def test_case_matters_but_spacing_does_not(self):
+        self.cache.put("I work in IT.", "model", "Computing")
+        self.assertIsNone(self.cache.get("I work in it.", "model"))
+        self.cache.put("I work in it.", "model", "Pronoun")
+        self.assertEqual(self.cache.get(" I work  in\nIT. ", "model"), "Computing")
+        self.assertEqual(self.cache.get("I work in it.", "model"), "Pronoun")
+
+    def test_cache_hit_normalizes_only_the_incoming_selection(self):
+        self.cache.put("I work in IT.", "model", "Computing")
+        with patch.object(self.cache, "normalize_term", wraps=self.cache.normalize_term) as normalize:
+            self.assertEqual(self.cache.get("I work in  IT.", "model"), "Computing")
+            normalize.assert_called_once_with("I work in  IT.")
+
+
+def stream(content, reason, end=b"data: [DONE]\n"):
+    choice = {"delta": {"content": content}, "finish_reason": reason}
+    data = json.dumps({"choices": [choice]}).encode()
+    response = Mock(status=200)
+    response.readline.side_effect = [b"data: " + data + b"\n", end, b""]
+    return response
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows lookup worker")
+class LookupTests(unittest.TestCase):
+    term = "I work in IT."
+
+    def setUp(self):
+        self.app = QuickMeaningApp.__new__(QuickMeaningApp)
+        self.app.config = AppConfig()
+        self.app._model_lock = threading.Lock()
+        self.app.client = LlamaClient(self.app.config)
+        self.app.client._count_prompt_tokens = Mock(return_value=200)
+        self.app.server = Mock()
+        self.app.server.use.return_value = nullcontext()
+        self.app.cache = DefinitionCache(Path(":memory:"))
+        self.addCleanup(self.app.cache.close)
+        self.app._refresh_tray = Mock()
+        self.app.popup = Mock()
+        self.cancel = threading.Event()
+        self.model = self.app.config.model_path.name
+        http = patch("src.llm_client.http.client.HTTPConnection")
+        self.conn = http.start().return_value
+        self.addCleanup(http.stop)
+        dictionary = patch("src.main.lookup_definition", return_value=None)
+        dictionary.start()
+        self.addCleanup(dictionary.stop)
+
+    def lookup(self, *responses, **kwargs):
+        self.conn.getresponse.side_effect = responses
+        self.app._run_stream_worker(1, self.term, self.cancel, **kwargs)
+
+    def budgets(self):
+        return [json.loads(req.kwargs["body"])["max_tokens"] for req in self.conn.request.call_args_list]
+
+    def test_only_the_completed_retry_is_cached(self):
+        self.lookup(stream("Discard me", "length"), stream("Complete", "stop"))
+        self.assertEqual(self.budgets(), [120, 240])
+        self.assertEqual(self.app.popup.post_begin_stream.call_count, 2)
+        self.assertEqual(self.app.cache.get(self.term, self.model), "Complete")
+        self.app.popup.post_done.assert_called_once()
+        self.lookup()
+        self.app.popup.post_lookup_result.assert_called_once()
+        self.assertEqual(self.conn.request.call_count, 2)
+
+    def test_two_cutoffs_show_only_last_partial_and_preserve_previous_good_answer(self):
+        self.app.config.max_tokens = 1
+        self.app.cache.put(self.term, self.model, "Good answer")
+        self.lookup(stream("First", "length"), stream("Second", "length"), retry_with_ai=True)
+        self.assertEqual(self.budgets(), [1, 2])
+        message = self.app.popup.post_error.call_args.args[1]
+        self.assertIn("Incomplete answer", message)
+        self.app.popup.post_status.assert_called_with(1, "Incomplete answer")
+        self.assertIn("Second", message)
+        self.assertNotIn("First", message)
+        self.assertEqual(self.app.cache.get(self.term, self.model), "Good answer")
+        self.app.popup.post_done.assert_not_called()
+
+    def test_no_retry_when_no_extra_context_remains(self):
+        self.app.config.context_size = 200 + 120 + 1
+        self.lookup(stream("Partial", "length"))
+        self.assertEqual(self.budgets(), [120])
+        self.assertEqual(self.app.cache.count(), 0)
+        self.app.popup.post_error.assert_called_once()
+
+    def test_follow_up_retry_respects_remaining_context(self):
+        self.app.config.context_size = 200 + 300 + 1
+        self.lookup(stream("Partial", "length"), stream("Done", "stop"), follow_up=("Answer", "Why?"))
+        self.assertEqual(self.budgets(), [240, 300])
+        self.app.popup.post_begin_stream.assert_called_once_with(1)
+        self.app.popup.post_done.assert_called_once()
+        self.assertEqual(self.app.cache.count(), 0)
+
+    def test_cancelled_reply_never_retries_or_caches(self):
+        self.app.popup.post_token.side_effect = lambda *_: self.cancel.set()
+        self.lookup(stream("Partial", "length"))
+        self.assertEqual(self.budgets(), [120])
+        self.app.popup.post_error.assert_not_called()
+        self.app.popup.post_done.assert_not_called()
+        self.assertEqual(self.app.cache.count(), 0)
+
+    def test_missing_completion_or_malformed_stream_cannot_be_cached(self):
+        for end in (b"data: [DONE]\n", b"", b"data: {broken}\n"):
+            with self.subTest(end=end):
+                self.app.popup.reset_mock()
+                self.lookup(stream("Partial", None, end))
+                self.app.popup.post_error.assert_called_once()
+                self.app.popup.post_done.assert_not_called()
+                self.assertEqual(self.app.cache.count(), 0)
+
+    def test_long_passages_use_the_entire_text_for_generation_and_cache(self):
+        prefix = "The board discussed the deadline. " * 15
+        for ending in ("Monday", "Friday"):
+            self.term = prefix + ending
+            self.lookup(stream(ending, "stop"))
+            messages = json.loads(self.conn.request.call_args.kwargs["body"])["messages"]
+            self.assertIn(self.term, messages[-1]["content"])
+            self.assertEqual(self.app.cache.get(self.term, self.model), ending)
+        self.assertEqual(self.app.cache.count(), 2)
+
+    def test_oversized_selection_is_rejected_before_generation(self):
+        self.app.client._count_prompt_tokens.return_value = self.app.config.context_size - 100
+        self.lookup()
+        self.conn.request.assert_not_called()
+        self.assertIn("Selection too long", self.app.popup.post_error.call_args.args[1])
+        self.assertEqual(self.app.cache.count(), 0)

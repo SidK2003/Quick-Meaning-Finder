@@ -512,9 +512,8 @@ def _copy_selection(request: SelectionRequest, owner_hwnd: int | None, check_ful
 
 def capture_selected_text(
     excluded_processes: tuple[str, ...],
-    max_chars: int = 400,
-    check_fullscreen: bool = True,
     *,
+    check_fullscreen: bool = True,
     request: SelectionRequest | None = None,
     clipboard_hwnd: int | None = None,
 ) -> tuple[CapturedSelection | None, str | None]:
@@ -540,10 +539,5 @@ def capture_selected_text(
     if not text or not text.strip():
         return None, "no_selection"
 
-    # Collapse weird PDF linebreaks/multiple spaces cleanly and cap length
-    cleaned = " ".join(text.split())
-    if len(cleaned) > max_chars:
-        prefix = cleaned[:max_chars]
-        cleaned = prefix.rsplit(" ", 1)[0] if " " in prefix and cleaned[max_chars] != " " else prefix
-
-    return CapturedSelection(cleaned, text), None
+    # Keep the full passage. Only Instant Explain filters long selections.
+    return CapturedSelection(" ".join(text.split()), text), None

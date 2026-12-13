@@ -13,7 +13,7 @@ import http.client
 import json
 import re
 import threading
-from typing import Iterator
+from typing import Callable, Iterator
 
 from .config import AppConfig
 
@@ -56,6 +56,14 @@ def app_status_reply(text: str) -> str | None:
     return None
 
 
+class ReplyTruncated(RuntimeError):
+    """The model reached its output limit before finishing."""
+
+
+class SelectionTooLong(ValueError):
+    """The full selection and a reply cannot fit in the model's context."""
+
+
 class LlamaClient:
     """Streams OpenAI-compatible SSE chat completions from local llama-server."""
 
@@ -66,6 +74,8 @@ class LlamaClient:
         self,
         text: str,
         cancel_event: threading.Event,
+        *,
+        on_retry: Callable[[], None] | None = None,
     ) -> Iterator[str]:
         """
         Stream explanation chunks for `text`.
@@ -73,18 +83,29 @@ class LlamaClient:
         Args:
             text: The highlighted word, phrase, or sentence to explain.
             cancel_event: Set this event to abort the stream early.
+            on_retry: Clear the first attempt before streaming a longer reply.
         """
+        if cancel_event.is_set():
+            return
         status = app_status_reply(text)
         if status is not None:
-            return iter((status,)) if not cancel_event.is_set() else iter(())
-        return self._stream_chat([
+            yield status
+            return
+        messages = [
             {"role": "system", "content": SYSTEM_PROMPT_EXPLAIN},
             {"role": "user", "content": LOOKUP_SELECTION_HEADER + json.dumps(text.strip(), ensure_ascii=False)},
-        ], cancel_event)
+        ]
+        requested = self.config.max_tokens
+        if requested <= 0:
+            requested = AppConfig.max_tokens
+        available = self.config.context_size - self._count_prompt_tokens(messages, cancel_event) - 1
+        if available < min(requested, AppConfig.max_tokens):
+            raise SelectionTooLong("Selection too long. Please select a shorter passage so I can explain it accurately.")
+        yield from self._stream_with_retry(messages, cancel_event, requested, available, on_retry)
 
     def stream_follow_up(
         self, text: str, answer: str, question: str, cancel_event: threading.Event,
-        *, history: FollowUpHistory = (),
+        *, history: FollowUpHistory = (), on_retry: Callable[[], None] | None = None,
     ) -> Iterator[str]:
         if cancel_event.is_set():
             return
@@ -117,9 +138,25 @@ class LlamaClient:
             if available >= reserve or not turns:
                 if available < 1:
                     raise RuntimeError("This question exceeds the model's context. Try a shorter question.")
-                yield from self._stream_chat(messages, cancel_event, max_tokens=min(requested, available))
+                yield from self._stream_with_retry(messages, cancel_event, requested, available, on_retry)
                 return
             del turns[:2]
+
+    def _stream_with_retry(
+        self, messages: list[dict[str, str]], cancel_event: threading.Event,
+        requested: int, available: int, on_retry: Callable[[], None] | None,
+    ) -> Iterator[str]:
+        limit = min(requested, available)
+        try:
+            yield from self._stream_chat(messages, cancel_event, max_tokens=limit)
+        except ReplyTruncated:
+            if cancel_event.is_set():
+                return
+            # Only restart if the caller can discard the first attempt.
+            if on_retry is None or available <= limit:
+                raise
+            on_retry()
+            yield from self._stream_chat(messages, cancel_event, max_tokens=min(limit * 2, available))
 
     def _count_prompt_tokens(self, messages: list[dict[str, str]], cancel_event: threading.Event) -> int:
         prompt = self._post_json("/apply-template", {
@@ -150,7 +187,7 @@ class LlamaClient:
             conn.close()
 
     def _stream_chat(
-        self, messages: list[dict[str, str]], cancel_event: threading.Event, *, max_tokens: int | None = None,
+        self, messages: list[dict[str, str]], cancel_event: threading.Event, *, max_tokens: int,
     ) -> Iterator[str]:
         if cancel_event.is_set():
             return
@@ -159,7 +196,7 @@ class LlamaClient:
             "stream": True,
             "cache_prompt": True,
             "temperature": self.config.temperature,
-            "max_tokens": self.config.max_tokens if max_tokens is None else max_tokens,
+            "max_tokens": max_tokens,
             # Explicitly pass chat_template_kwargs alongside server `--reasoning off`
             # so Qwen3.5 skips `<think>` blocks and replies immediately.
             "chat_template_kwargs": {"enable_thinking": self.config.enable_thinking},
@@ -191,11 +228,10 @@ class LlamaClient:
                 raise RuntimeError(f"llama-server returned HTTP {response.status}: {err_body}")
 
             # Read Server-Sent Events line by line as tokens arrive
-            finished = False
             while not cancel_event.is_set():
                 raw_line = response.readline()
                 if not raw_line:
-                    if finished or cancel_event.is_set():
+                    if cancel_event.is_set():
                         return
                     raise RuntimeError("The local model disconnected before finishing its reply.")
 
@@ -205,24 +241,29 @@ class LlamaClient:
 
                 data_str = line[5:].strip()
                 if data_str == "[DONE]":
-                    return
+                    raise RuntimeError("The local model ended the stream without confirming a complete reply.")
 
                 try:
                     chunk_json = json.loads(data_str)
-                except json.JSONDecodeError:
-                    continue
+                except json.JSONDecodeError as err:
+                    raise RuntimeError("The local model sent an unreadable reply.") from err
 
                 if chunk_json.get("error"):
                     raise RuntimeError(f"The local model returned an error: {chunk_json['error']}")
                 choices = chunk_json.get("choices")
                 if not choices:
                     continue
-                finished = finished or choices[0].get("finish_reason") is not None
-
                 delta = choices[0].get("delta", {})
                 token = delta.get("content")
                 if token:
                     yield token
+                reason = choices[0].get("finish_reason")
+                if reason == "stop":
+                    return
+                if reason == "length":
+                    raise ReplyTruncated("The model reached its reply limit.")
+                if reason is not None:
+                    raise RuntimeError(f"The local model stopped unexpectedly ({reason}).")
 
         finally:
             if conn is not None:

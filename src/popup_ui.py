@@ -375,9 +375,12 @@ class MeaningPopupManager:
                 elif kind == "begin_stream":
                     _, req_id = event
                     if req_id == self._current_request_id:
-                        self._current_answer = ""
-                        self._answer_source = None
-                        self._replace_body_text("")
+                        if self._pending_question:
+                            self._begin_follow_up_reply()
+                        else:
+                            self._current_answer = ""
+                            self._answer_source = None
+                            self._replace_body_text("")
                         self._set_streaming(True)
 
                 elif kind == "token":
@@ -887,17 +890,22 @@ class MeaningPopupManager:
         self._pending_question = question
         self._set_streaming(True)
         self._set_status("Asking local AI...")
+        self._begin_follow_up_reply()
+        self._follow_up_entry.focus_set()
+        return "break"
+
+    def _begin_follow_up_reply(self) -> None:
+        """Replace only the pending turn when retrying a cut-off follow-up."""
+        self._pending_answer = ""
         self._text_box.config(state="normal")
         if "follow_up_start" in self._text_box.mark_names():
             self._text_box.delete("follow_up_start", "end")
         self._text_box.mark_set("follow_up_start", "end-1c")
         self._text_box.mark_gravity("follow_up_start", "left")
-        self._text_box.insert("end", f"\n\nFollow-up: {question}\n", "question")
+        self._text_box.insert("end", f"\n\nFollow-up: {self._pending_question}\n", "question")
         self._text_box.config(state="disabled")
         self._resize_to_fit_text()
         self._text_box.see("end")
-        self._follow_up_entry.focus_set()
-        return "break"
 
     def _start_drag(self, event: tk.Event) -> None:
         if self._popup is not None:

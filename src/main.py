@@ -72,7 +72,9 @@ from .config import (
 from .dictionary import lookup_definition
 from .gpu_check import detect_nvidia_gpu, has_cuda_backend
 from .hotkey import GlobalHotkeyListener
-from .llm_client import LOOKUP_PROMPT_KEY, FollowUpHistory, LlamaClient, app_status_reply
+from .llm_client import (
+    LOOKUP_PROMPT_KEY, FollowUpHistory, LlamaClient, ReplyTruncated, SelectionTooLong, app_status_reply,
+)
 from .llm_server import LlamaServerManager
 from .mouse_hook import MouseSelectionMonitor
 from .popup_ui import MeaningPopupManager
@@ -633,6 +635,12 @@ class QuickMeaningApp:
                     return
 
             collected: list[str] = []
+
+            def restart_reply() -> None:
+                collected.clear()
+                self.popup.post_begin_stream(req_id)
+                self.popup.post_status(req_id, "Retrying...")
+
             with self.server.use():
                 with self._model_lock:
                     if cancel_event.is_set() or model_path != self.config.model_path:
@@ -647,10 +655,12 @@ class QuickMeaningApp:
                     self.popup.post_begin_stream(req_id)
                 self.popup.post_status(req_id, "Streaming...")
                 if follow_up is None:
-                    tokens = self.client.stream_explanation(term, cancel_event=cancel_event)
+                    tokens = self.client.stream_explanation(term, cancel_event, on_retry=restart_reply)
                 else:
                     answer, question = follow_up
-                    tokens = self.client.stream_follow_up(term, answer, question, cancel_event, history=history)
+                    tokens = self.client.stream_follow_up(
+                        term, answer, question, cancel_event, history=history, on_retry=restart_reply,
+                    )
                 for token in tokens:
                     if cancel_event.is_set():
                         return
@@ -666,6 +676,17 @@ class QuickMeaningApp:
                     self._refresh_tray()
                 self.popup.post_done(req_id, source=source)
 
+        except ReplyTruncated:
+            if not cancel_event.is_set():
+                partial = "".join(collected).strip()
+                message = "Incomplete answer. The AI reached its reply limit."
+                if partial:
+                    message += f"\n\n{partial}"
+                self.popup.post_error(req_id, message)
+                self.popup.post_status(req_id, "Incomplete answer")
+        except SelectionTooLong as err:
+            if not cancel_event.is_set():
+                self.popup.post_error(req_id, str(err))
         except Exception as err:
             if not cancel_event.is_set():
                 action = "answer the follow-up" if follow_up is not None else "generate an explanation"

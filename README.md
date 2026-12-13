@@ -43,13 +43,15 @@ cd Quick-Meaning-Finder
 ## Usage
 
 - Select text and click the floating **Explain** button.
-- In **Instant Explain Mode**, selecting text opens the popup automatically.
+- In **Instant Explain Mode**, selecting text opens the popup automatically. Selections longer than 400 characters are skipped to avoid accidental lookups.
 - Press `Ctrl+Shift+Space` to look up selected text in any mode.
+- The **Explain** button and hotkey use the full selection. If the AI needs more room to explain it, QMF asks you to select a shorter passage.
 - Press `Ctrl+Alt+Shift+Space` to toggle **Instant Explain Mode**.
 - Use **Copy Selected Text** to copy your highlight or **Copy Answer** to copy the explanation.
 - Click **Save** to keep the selected text and explanation. Open **Saved Terms** from the tray to browse saves grouped by date, search the saved text and meanings, or sort alphabetically. Expand an entry to see its source and copy the text or meaning. Choose **Compact** or **Full meanings** to change how much text appears in the list.
 - Click **Ask a Follow-Up** after a result to ask up to four questions in the same popup. Ask for simpler explanations, examples, or how a related idea works in practice. The local model uses the selected text and earlier turns as context. With long inputs, it uses the most recent turns that fit. **Copy Answer** and **Save** include completed replies.
 - Click **Retry with AI** to generate a fresh explanation for the current selection. This skips the dictionary and AI cache.
+- If the AI reaches its reply limit, QMF automatically tries once more when there is room for a longer reply. **Incomplete answer** marks a partial reply that QMF excludes from the cache and saved terms.
 - Right-click the tray icon to change modes at any time.
 - The tray menu shows the configured model's filename under **Configured model**, even when the model is unloaded.
 - Choose **Switch Model** from the tray menu to choose Qwen3.5 2B, 4B, or 9B Q6_K. The app downloads the model if needed, keeps the previous download, and switches while staying in the tray.
@@ -63,7 +65,7 @@ Open `data/config.json` from the tray menu to change the hotkey, excluded apps, 
 
 `max_tokens` sets the reply limit for the initial explanation. `follow_up_max_tokens` sets the limit for each follow-up reply.
 
-Saved terms and their window preferences are stored locally in `data/saved_terms.db`. The saved list is independent of the AI cache and stays in the installation folder if you uninstall the app. AI cache entries are reused when the configured model and lookup prompt match.
+Saved terms and their window preferences are stored locally in `data/saved_terms.db`. The saved list is independent of the AI cache and stays in the installation folder if you uninstall the app. AI cache entries match the full selection, including capitalization, along with the configured model and lookup prompt. Extra spaces and line breaks are ignored. If an older build cached a partial reply, choose **Retry with AI** for that selection or **Clear Cache** from the tray menu.
 
 When running from source, use `powershell -ExecutionPolicy Bypass -File .\run.ps1` for console output.
 

@@ -50,8 +50,8 @@ class DefinitionCache:
 
     @staticmethod
     def normalize_term(term: str) -> str:
-        """Normalize spacing and case so `' Ephemeral '` hits `'ephemeral'`."""
-        return " ".join(term.strip().split()).lower()
+        """Ignore extra whitespace while keeping meaningful capitalization."""
+        return " ".join(term.split())
 
     def _model_cache_key(self, model_name: str) -> str:
         # Windows filenames cannot contain '|', so old model names stay distinct.

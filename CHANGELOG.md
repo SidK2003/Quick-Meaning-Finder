@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.4.7
+
+- Simplified AI cache lookups. QMF uses the case-sensitive key directly and skips a second capitalization check on each hit.
+- **Upgrading with a cache from v1.4.5 or earlier?** Choose **Clear Cache** once from the tray menu. Older entries can mix up capitalization or contain incomplete answers. Clearing the cache leaves **Saved Terms** intact.
+
+## v1.4.6
+
+- When the AI runs out of room for a reply, QMF retries once if a longer reply can fit. It marks any remaining partial answer as **Incomplete answer** and keeps it out of the cache and saved terms.
+- Manual lookups now use the full selection. QMF asks for a shorter passage if the model cannot fit the text and its explanation together.
+- The AI cache now distinguishes capitalization, so phrases like “I work in IT.” and “I work in it.” get separate explanations.
+
 ## v1.4.5
 
 - Fixed duplicate screenshots in Windows clipboard history after lookups. QMF marks automatic restores to skip history, so the original item stays available for Ctrl+V.
