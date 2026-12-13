@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.4.5
+
+- Fixed duplicate screenshots in Windows clipboard history after lookups. QMF marks automatic restores to skip history, so the original item stays available for Ctrl+V.
+
+## v1.4.4
+
+- Fixed a failed lookup that left the highlighted text on the clipboard in SumatraPDF and Kitab. Quick Meaning Finder now recognizes a fresh copy without an owner while the original window and process are still active.
+- Added support for copies made by helpers that share the source app's Windows package identity, including WhatsApp's WebView2 helper.
+
+## v1.4.3
+
+- In floating button mode, selection capture starts when you click **Explain**. You can look up a single letter. Instant Explain still filters accidental selections.
+- When a direct read fails, Quick Meaning Finder sends Ctrl+C automatically. It tries to restore the previous clipboard item, including formatting, images and file lists. If backup fails, it clears the verified temporary copy and continues the lookup.
+- Capture checks the source window, password field and clipboard owner before using copied text. A newer item copied after the read stays in place. Exiting gives pending clipboard cleanup time to finish.
+
 ## v1.4.1
 
 - Added dark mode to Windows setup and the tray menu. Setup uses clear checkmarks, radio indicators, and keyboard focus highlights. Windows contrast themes keep their system colors.

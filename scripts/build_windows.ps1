@@ -1,4 +1,7 @@
-param([string]$Python = "python")
+param(
+    [string]$Python = "python",
+    [string]$OutputDirectory = "dist"
+)
 
 $ErrorActionPreference = "Stop"
 Push-Location (Split-Path -Parent $PSScriptRoot)
@@ -21,7 +24,7 @@ try {
         --add-data "$DictionaryAssets;assets/wordnet" `
         --hidden-import pystray._win32 `
         --specpath .cache/pyinstaller --workpath .cache/pyinstaller/build `
-        --distpath dist scripts/windows_app.py
+        --distpath $OutputDirectory scripts/windows_app.py
     if ($LASTEXITCODE -ne 0) { throw "The Windows executable build failed." }
 } finally {
     Pop-Location

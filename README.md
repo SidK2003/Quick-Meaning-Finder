@@ -78,8 +78,16 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build_windows.ps1
 
 The build prepares and bundles the offline dictionary, then writes `dist/installQMF.exe`. The first build needs internet access to fetch the pinned WordNet release. You can also build it on demand with the [GitHub Actions workflow](.github/workflows/windows-build.yml).
 
+Use `-OutputDirectory .cache` with the build script to write the installer to `.cache`. Run the Windows tests with `python -m unittest discover -s tests -v`.
+
 The dictionary uses Open English WordNet 2025 and Princeton WordNet. [Attribution and license notices](assets/wordnet/NOTICE.txt)
 
-## Limitation found
+## Clipboard behavior
 
-In some apps, Quick Meaning Finder briefly uses the clipboard to read highlighted text. Plain text is restored afterward. Copied images, files, and rich formatting may be lost
+In floating button mode, highlighting text only shows **Explain**. Click it to start the lookup. Instant Explain and the lookup hotkey start capture directly.
+
+Quick Meaning Finder first tries to read the selection without using the clipboard. If the app requires Ctrl+C, Quick Meaning Finder tries to back up the current clipboard item in memory, sends Ctrl+C, and checks where the copy came from. It restores supported formats, including rich text, images and file lists, before looking up the text. A newer copy made after the read stays in place.
+
+Some PDF readers copy text without identifying a clipboard owner. During an automatic copy, Quick Meaning Finder accepts a fresh update without an owner only while the original window and process remain active and it has seen no unrelated writer. It also recognizes helpers that share the source app's Windows package identity.
+
+**If the backup fails, the original item can be lost.** Quick Meaning Finder clears its temporary copy and continues the lookup. If Windows blocks cleanup or the source cannot be verified, the temporary text may remain.

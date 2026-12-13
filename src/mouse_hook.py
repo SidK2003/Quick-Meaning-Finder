@@ -24,7 +24,7 @@ import threading
 import time
 from typing import Callable
 
-from .capture import is_cursor_ibeam
+from .capture import foreground_window, is_cursor_ibeam
 
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -106,7 +106,7 @@ class MouseSelectionMonitor:
 
     def __init__(
         self,
-        on_selection_candidate: Callable[[int, int, bool, bool], None],
+        on_selection_candidate: Callable[[int, int, int], None],
         on_dismiss: Callable[[], None],
         on_button_down: Callable[[int | None], bool],
         is_selection_enabled: Callable[[], bool],
@@ -114,7 +114,7 @@ class MouseSelectionMonitor:
     ) -> None:
         """
         Args:
-            on_selection_candidate: Callback `(x, y, ibeam_seen, is_double_click)`.
+            on_selection_candidate: Callback `(x, y, foreground_hwnd)`.
             on_dismiss: Callback invoked when user clicks outside or scrolls.
             on_button_down: Dispatch a popup click with the handle of an app window, if hit.
                 Returns whether a card was open. Called directly on the hook thread.
@@ -262,7 +262,7 @@ class MouseSelectionMonitor:
                     if is_drag_select or is_dbl_select or shift_click:
                         if (not self.require_ibeam) or ibeam_seen:
                             self._event_queue.put(
-                                ("candidate", x, y, ibeam_seen, is_dbl_select)
+                                ("candidate", x, y, foreground_window(), is_dbl_select)
                             )
 
                     if drag_dist < MIN_DRAG_DISTANCE_PX:
@@ -296,7 +296,7 @@ class MouseSelectionMonitor:
                 except Exception:
                     pass
             elif kind == "candidate":
-                _, x, y, ibeam_seen, is_double_click = event
+                _, x, y, hwnd, is_double_click = event
                 # Coalesce rapid follow-up clicks (e.g., triple-click) briefly
                 time.sleep(0.055 if is_double_click else 0.035)
                 with self._event_queue.mutex:
@@ -306,6 +306,6 @@ class MouseSelectionMonitor:
                 if has_newer:
                     continue
                 try:
-                    self._on_selection_candidate(x, y, ibeam_seen, is_double_click)
+                    self._on_selection_candidate(x, y, hwnd)
                 except Exception:
                     pass

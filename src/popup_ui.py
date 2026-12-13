@@ -20,7 +20,7 @@ import tkinter as tk
 from tkinter import font, messagebox
 from typing import Callable
 
-from .capture import CapturedSelection
+from .capture import SelectionRequest
 from .llm_client import FollowUpHistory
 from .saved_terms import SavedTermsStore
 from .saved_terms_ui import SavedTermsWindow
@@ -158,7 +158,7 @@ class MeaningPopupManager:
     def __init__(
         self,
         on_close_request: Callable[[], None],
-        on_float_click: Callable[[CapturedSelection, int, int], None] | None = None,
+        on_float_click: Callable[[SelectionRequest, int, int], None] | None = None,
         on_retry_request: Callable[[str], None] | None = None,
         float_timeout_ms: int = 3500,
         on_follow_up: Callable[[int, str, str, str, FollowUpHistory], int | None] | None = None,
@@ -177,6 +177,8 @@ class MeaningPopupManager:
         # Hidden root keeps tkinter alive in the background without a taskbar window
         self.root = tk.Tk()
         self.root.withdraw()
+        root_hwnd = self.root.winfo_id()
+        self.clipboard_hwnd = _user32.GetAncestor(root_hwnd, GA_ROOT) or root_hwnd
 
         self._ui_queue: queue.Queue[tuple] = queue.Queue()
         self._popup: tk.Toplevel | None = None
@@ -202,7 +204,7 @@ class MeaningPopupManager:
         self._float_win: tk.Toplevel | None = None
         self._float_label: tk.Label | None = None
         self._float_after_id: str | None = None
-        self._float_selection: CapturedSelection | None = None
+        self._float_request: SelectionRequest | None = None
         self._float_pos: tuple[int, int] = (0, 0)
 
         self._current_request_id = 0
@@ -269,9 +271,9 @@ class MeaningPopupManager:
     def post_notice(self, request_id: int, title: str, message: str, x: int, y: int) -> None:
         self._ui_queue.put(("notice", request_id, title, message, x, y))
 
-    def post_show_float_button(self, selection: CapturedSelection, x: int, y: int) -> None:
+    def post_show_float_button(self, request: SelectionRequest, x: int, y: int) -> None:
         """Show the tiny quick-search pill near `(x, y)` without stealing focus."""
-        self._ui_queue.put(("show_float", selection, x, y))
+        self._ui_queue.put(("show_float", request, x, y))
 
     def post_open_saved_terms(self) -> None:
         self._ui_queue.put(("open_saved_terms",))
@@ -319,8 +321,9 @@ class MeaningPopupManager:
                     return
 
                 elif kind == "show_float":
-                    _, selection, x, y = event
-                    self._show_float_button(selection, x, y)
+                    _, request, x, y = event
+                    if request.still_current():
+                        self._show_float_button(request, x, y)
 
                 elif kind == "open_saved_terms":
                     self._open_saved_terms()
@@ -1018,17 +1021,20 @@ class MeaningPopupManager:
         lbl.pack()
 
         def _on_enter(_e: tk.Event) -> None:
-            lbl.config(bg=BG_PIN_ACTIVE, fg="#FFFFFF")
+            if self._float_request is not None:
+                lbl.config(bg=BG_PIN_ACTIVE, fg="#FFFFFF")
 
         def _on_leave(_e: tk.Event) -> None:
             lbl.config(bg=BG_CARD, fg=TEXT_PRIMARY)
 
         def _on_click(_e: tk.Event) -> None:
-            selection = self._float_selection
+            request = self._float_request
+            if request is None:
+                return
             x, y = self._float_pos
             self._hide_float_button()
-            if self._on_float_click and selection is not None:
-                self._on_float_click(selection, x, y)
+            if self._on_float_click:
+                self._on_float_click(request, x, y)
 
         lbl.bind("<Enter>", _on_enter)
         lbl.bind("<Leave>", _on_leave)
@@ -1039,7 +1045,7 @@ class MeaningPopupManager:
         _make_non_activating_toolwindow(win)
         _apply_win11_rounded_corners(win)
 
-    def _show_float_button(self, selection: CapturedSelection, x: int, y: int) -> None:
+    def _show_float_button(self, request: SelectionRequest, x: int, y: int) -> None:
         self._ensure_float_window()
         if not self._float_win or not self._float_label:
             return
@@ -1051,7 +1057,7 @@ class MeaningPopupManager:
                 pass
             self._float_after_id = None
 
-        self._float_selection = selection
+        self._float_request = request
         self._float_pos = (x, y)
         self._float_label.config(bg=BG_CARD, fg=TEXT_PRIMARY)
 
@@ -1080,7 +1086,7 @@ class MeaningPopupManager:
         self._float_after_id = self.root.after(self._float_timeout_ms, self._hide_float_button)
 
     def _hide_float_button(self) -> None:
-        self._float_selection = None
+        self._float_request = None
         if self._float_after_id is not None:
             try:
                 self.root.after_cancel(self._float_after_id)

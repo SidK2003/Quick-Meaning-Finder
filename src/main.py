@@ -54,7 +54,10 @@ from scripts.download_llm import MODEL_PRESETS, download_model
 
 from .autostart import is_autostart_enabled, set_autostart
 from .cache_db import DefinitionCache
-from .capture import CapturedSelection, capture_selected_text, get_cursor_pos, is_meaningful_selection
+from .capture import (
+    SelectionRequest, capture_selected_text, get_cursor_pos, is_meaningful_selection,
+    selection_request, wait_for_copy_cleanup,
+)
 from .config import (
     APP_ROOT,
     DATA_DIR,
@@ -135,6 +138,8 @@ class QuickMeaningApp:
         self.client = LlamaClient(self.config)
 
         self._stream_lock = threading.Lock()
+        self._capture_lock = threading.Lock()
+        self._capture_request: SelectionRequest | None = None
         self._request_counter = 0
         self._cancel_event: threading.Event | None = None
         self._shutdown_lock = threading.Lock()
@@ -158,7 +163,7 @@ class QuickMeaningApp:
         )
         self.mouse_monitor = MouseSelectionMonitor(
             on_selection_candidate=self._on_selection_candidate,
-            on_dismiss=self.popup.post_hide_float_button,
+            on_dismiss=self._dismiss_capture,
             on_button_down=self.popup.post_dismiss_on_input,
             is_selection_enabled=lambda: self._auto_float_enabled,
             require_ibeam=self.config.require_ibeam_cursor,
@@ -256,9 +261,12 @@ class QuickMeaningApp:
                 return
             self._is_shutting_down = True
 
+        self._dismiss_capture()
         self._cancel_active_stream()
         self.mouse_monitor.stop()
         self.hotkey_listener.stop()
+        if not wait_for_copy_cleanup():
+            print("[capture] Timed out waiting for clipboard cleanup during shutdown.")
         if self.tray is not None:
             self.tray.stop()
         self.server.shutdown()
@@ -310,7 +318,6 @@ class QuickMeaningApp:
                 self._mode_before_instant = "float_button" if self._auto_float_enabled else "paused"
             self._auto_float_enabled = True
             self._instant_explain_enabled = True
-            self.popup.post_hide_float_button()
             print("[tray] Selection mode: Instant Explain ON (direct popup).")
             if self.tray is not None and self.config.tray_notifications:
                 self.tray.notify(
@@ -318,7 +325,6 @@ class QuickMeaningApp:
                 )
         elif mode == "paused":
             self._auto_float_enabled = False
-            self.popup.post_hide_float_button()
             print(
                 f"[tray] Selection mode: Paused (hotkey {self.config.hotkey} still active)."
             )
@@ -329,6 +335,7 @@ class QuickMeaningApp:
         else:
             return
 
+        self._dismiss_capture()
         self.config.auto_float_button = self._auto_float_enabled
         self.config.instant_explain_mode = self._instant_explain_enabled
         if USER_CONFIG_FILE.exists():
@@ -472,62 +479,77 @@ class QuickMeaningApp:
         self._cancel_event = threading.Event()
         return self._request_counter, self._cancel_event
 
-    def _on_selection_candidate(
-        self,
-        x: int,
-        y: int,
-        _ibeam_seen: bool,
-        _is_double_click: bool,
-    ) -> None:
-        if not self._auto_float_enabled:
-            return
-        selection, skip_reason = capture_selected_text(
-            self.config.excluded_processes
-        )
-        if not self._auto_float_enabled or skip_reason or not selection:
-            return
-        if not is_meaningful_selection(selection.lookup_text):
-            return
-
-        if self._instant_explain_enabled:
+    def _dismiss_capture(self) -> None:
+        with self._capture_lock:
+            if self._capture_request is not None:
+                self._capture_request.cancelled.set()
             self.popup.post_hide_float_button()
-            self._start_lookup(selection.lookup_text, x, y, selection.original_text)
-        else:
-            self.popup.post_show_float_button(selection, x, y)
 
-    def _on_float_button_clicked(self, selection: CapturedSelection, x: int, y: int) -> None:
-        self._start_lookup(selection.lookup_text, x, y, selection.original_text)
+    def _on_selection_candidate(self, x: int, y: int, hwnd: int) -> None:
+        if self._auto_float_enabled:
+            self._start_capture(hwnd, x, y, automatic=True)
 
-    def _on_hotkey_triggered(self) -> None:
+    def _on_float_button_clicked(self, request: SelectionRequest, x: int, y: int) -> None:
+        with self._capture_lock:
+            if (
+                request is not self._capture_request or request.started
+                or self._is_shutting_down or not self._auto_float_enabled
+                or self._instant_explain_enabled or not request.still_current()
+            ):
+                return
+            self._launch_capture(request, x, y, automatic=True)
+
+    def _on_hotkey_triggered(self, hwnd: int) -> None:
         if self.popup.post_dismiss_on_input():
             return
-        self.popup.post_hide_float_button()
         x, y = get_cursor_pos()
-        selection, skip_reason = capture_selected_text(
-            self.config.excluded_processes
+        self._start_capture(hwnd, x, y, automatic=False)
+
+    def _start_capture(self, hwnd: int, x: int, y: int, *, automatic: bool) -> None:
+        request = selection_request(hwnd, self.config.excluded_processes)
+        if request is None:
+            return
+        with self._capture_lock:
+            if (
+                self._is_shutting_down or (automatic and not self._auto_float_enabled)
+                or not request.still_current()
+            ):
+                return
+            if self._capture_request is not None:
+                self._capture_request.cancelled.set()
+            self._capture_request = request
+            if automatic and not self._instant_explain_enabled:
+                self.popup.post_show_float_button(request, x, y)
+            else:
+                self.popup.post_hide_float_button()
+                self._launch_capture(request, x, y, automatic)
+
+    def _launch_capture(self, request: SelectionRequest, x: int, y: int, automatic: bool) -> None:
+        """Start capture while the caller holds the request lock."""
+        request.started = True
+        threading.Thread(
+            target=self._capture_selection, args=(request, x, y, automatic),
+            name="SelectionCapture", daemon=True,
+        ).start()
+
+    def _capture_selection(self, request: SelectionRequest, x: int, y: int, automatic: bool) -> None:
+        selection, reason = capture_selected_text(
+            self.config.excluded_processes, request=request,
+            clipboard_hwnd=self.popup.clipboard_hwnd,
         )
-
-        if skip_reason == "fullscreen_app":
-            print("[capture] Skipped: fullscreen app active.")
-            return
-
-        if skip_reason and skip_reason.startswith("excluded_app:"):
-            proc = skip_reason.split(":", 1)[1]
-            print(f"[capture] Skipped excluded app: {proc}")
-            return
-
-        if not selection:
-            req_id, _ = self._next_request()
-            self.popup.post_notice(
-                req_id,
-                "Quick Meaning Finder",
-                f"No highlighted text detected.\nHighlight any word or phrase first, then press {self.config.hotkey}.",
-                x,
-                y,
-            )
-            return
-
-        self._start_lookup(selection.lookup_text, x, y, selection.original_text)
+        with self._capture_lock:
+            if request is not self._capture_request or not request.still_current():
+                return
+            if not selection:
+                if reason == "no_selection" and (not automatic or not self._instant_explain_enabled):
+                    req_id, _ = self._next_request()
+                    self.popup.post_notice(req_id, "Quick Meaning Finder", "No highlighted text detected.", x, y)
+                return
+            if automatic and not self._auto_float_enabled:
+                return
+            if automatic and self._instant_explain_enabled and not is_meaningful_selection(selection.lookup_text):
+                return
+            self._start_lookup(selection.lookup_text, x, y, selection.original_text)
 
     def _handle_retry_request(self, term: str) -> None:
         """Bypass both local lookups and generate a fresh AI explanation."""

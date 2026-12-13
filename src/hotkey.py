@@ -10,6 +10,8 @@ from ctypes import wintypes
 import threading
 from typing import Callable
 
+from .capture import foreground_window
+
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -103,7 +105,7 @@ class GlobalHotkeyListener:
     def __init__(
         self,
         hotkey_str: str,
-        callback: Callable[[], None],
+        callback: Callable[[int], None],
         on_key_down: Callable[[], bool],
         additional_hotkey: tuple[str, Callable[[], None]] | None = None,
     ) -> None:
@@ -201,7 +203,7 @@ class GlobalHotkeyListener:
                 if msg.message != WM_HOTKEY:
                     continue
                 if msg.wParam == self.HOTKEY_ID and self._registered:
-                    threading.Thread(target=self.callback, daemon=True).start()
+                    threading.Thread(target=self.callback, args=(foreground_window(),), daemon=True).start()
                 elif msg.wParam == self.ADDITIONAL_HOTKEY_ID and additional_callback:
                     threading.Thread(target=additional_callback, daemon=True).start()
         finally:
