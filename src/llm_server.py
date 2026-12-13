@@ -36,7 +36,8 @@ class LlamaServerManager:
         self._lock = threading.Lock()
         self._process: subprocess.Popen | None = None
         self._log_file = None
-        self._load_mode_supported: bool | None = None
+        self._load_mode_supported = False
+        self._checked_server = None
 
         # Tracks activity so the idle watchdog never unloads mid-response
         self._active_requests = 0
@@ -87,6 +88,7 @@ class LlamaServerManager:
         self,
         status_callback: Callable[[str], None] | None = None,
         timeout: float = 45.0,
+        cancelled: threading.Event | None = None,
     ) -> None:
         """
         Make sure `llama-server.exe` is loaded and healthy.
@@ -110,6 +112,8 @@ class LlamaServerManager:
             # Poll `/health` until the model finishes loading into VRAM
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
+                if cancelled is not None and cancelled.is_set():
+                    raise InterruptedError("Model loading cancelled.")
                 if not self.is_running():
                     raise RuntimeError(
                         f"llama-server exited early (code={self._process.returncode if self._process else '?'}). "
@@ -146,7 +150,7 @@ class LlamaServerManager:
         """Stop llama-server to release 100% of GPU VRAM immediately."""
         unloaded = False
         with self._lock:
-            if self.is_running():
+            if self._process is not None or self._log_file is not None:
                 print(f"[llm-server] Unloading model ({reason}) to free VRAM...")
                 self._terminate_process_locked()
                 unloaded = True
@@ -216,7 +220,8 @@ class LlamaServerManager:
 
     def _supports_load_mode(self, creation_flags: int) -> bool:
         """Check the installed server once, since setup can reuse older builds."""
-        if self._load_mode_supported is None:
+        if self._checked_server != self.config.server_exe:
+            self._checked_server = self.config.server_exe
             try:
                 result = subprocess.run(
                     [str(self.config.server_exe), "--help"],

@@ -74,6 +74,9 @@ class AppConfig:
     cache_enabled: bool = True
     tray_notifications: bool = True
 
+    known_models: tuple[Path, ...] = ()
+    ai_enabled: bool = True
+    ai_hint_seen: bool = False
     enable_thinking: bool = False
     temperature: float = 0.1
     max_tokens: int = 120
@@ -98,12 +101,15 @@ class AppConfig:
     )
 
     def has_model(self) -> bool:
-        """Check the configured GGUF file before treating setup as complete."""
-        try:
-            with self.model_path.open("rb") as model:
-                return model.read(4) == b"GGUF"
-        except (FileNotFoundError, IsADirectoryError):
-            return False
+        return is_gguf(self.model_path)
+
+
+def is_gguf(path: Path) -> bool:
+    try:
+        with path.open("rb") as model:
+            return model.read(4) == b"GGUF"
+    except OSError:
+        return False
 
 
 def _resolve_app_path(raw_path: str) -> Path:
@@ -115,7 +121,7 @@ def _to_portable_path(path: Path, root: Path) -> str:
     """Store paths relative to the app's data root when inside it."""
     try:
         return path.resolve().relative_to(root.resolve()).as_posix()
-    except ValueError:
+    except (ValueError, OSError):
         return str(path)
 
 
@@ -176,6 +182,16 @@ def load_config(defaults: dict | None = None, *, prepare_environment: bool = Tru
         cfg.cache_enabled = bool(merged_data["cache_enabled"])
     if "tray_notifications" in merged_data:
         cfg.tray_notifications = bool(merged_data["tray_notifications"])
+    if "ai_enabled" in merged_data:
+        cfg.ai_enabled = bool(merged_data["ai_enabled"])
+    if "known_models" in merged_data:
+        cfg.known_models = tuple(_resolve_app_path(path) for path in merged_data["known_models"])
+    # Retain the active model when upgrading or switching after a manual config edit.
+    if "model_path" in merged_data and (cfg.ai_enabled or cfg.model_path.parent != MODELS_DIR):
+        if cfg.model_path not in cfg.known_models:
+            cfg.known_models += (cfg.model_path,)
+    if "ai_hint_seen" in merged_data:
+        cfg.ai_hint_seen = bool(merged_data["ai_hint_seen"])
     if "enable_thinking" in merged_data:
         cfg.enable_thinking = bool(merged_data["enable_thinking"])
     if "temperature" in merged_data:
@@ -192,14 +208,23 @@ def load_config(defaults: dict | None = None, *, prepare_environment: bool = Tru
     return cfg
 
 
+def ai_preferences(cfg: AppConfig, root: Path = APP_ROOT) -> dict:
+    """Store managed paths relative to QMF and preserve external GGUF locations."""
+    return {
+        "ai_enabled": cfg.ai_enabled,
+        "known_models": [_to_portable_path(path, root) for path in cfg.known_models],
+        "gpu_layers": cfg.gpu_layers,
+        "model_path": _to_portable_path(cfg.model_path, root),
+        "server_exe": _to_portable_path(cfg.server_exe, root),
+    }
+
+
 def save_user_config(cfg: AppConfig, *, root: Path = APP_ROOT) -> Path:
     """Persist current settings to `data/config.json` (gitignored)."""
     payload = {
-        "model_path": _to_portable_path(cfg.model_path, root),
-        "server_exe": _to_portable_path(cfg.server_exe, root),
+        **ai_preferences(cfg, root),
         "host": cfg.host,
         "port": cfg.port,
-        "gpu_layers": cfg.gpu_layers,
         "context_size": cfg.context_size,
         "idle_unload_seconds": cfg.idle_unload_seconds,
         "hotkey": cfg.hotkey,
@@ -209,6 +234,7 @@ def save_user_config(cfg: AppConfig, *, root: Path = APP_ROOT) -> Path:
         "require_ibeam_cursor": cfg.require_ibeam_cursor,
         "cache_enabled": cfg.cache_enabled,
         "tray_notifications": cfg.tray_notifications,
+        "ai_hint_seen": cfg.ai_hint_seen,
         "enable_thinking": cfg.enable_thinking,
         "temperature": cfg.temperature,
         "max_tokens": cfg.max_tokens,

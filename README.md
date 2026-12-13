@@ -12,10 +12,17 @@ After setup, lookups work offline. The app checks the whole selection against th
 
 ### Windows installer
 
+These instructions describe the upcoming v1.5.0 installer. The download link above points to the latest published version.
+
 1. Click **Download for Windows** at the top of this page.
-2. Double-click the file. Keep the suggested installation folder or click **Browse** to choose where setup should create a `QMF` subfolder. Setup keeps the executable, engine, model, settings, and cache in the installation folder.
-3. Choose **Qwen3.5 4B** (recommended, about 2.74 GB), **Qwen3.5 2B** (lower memory use, about 1.28 GB), or **Qwen3.5 9B Q6_K** (experimental, 7.46 GB), then select how you want explanations to open. The 9B model uses more RAM or VRAM while running and may be slow on CPU.
-4. The app is set to start when you sign in to Windows. Clear the checkbox during setup or turn off **Start on Windows Boot** from the tray menu at any time. You can also add a desktop shortcut during setup.
+2. Double-click the file. Keep the suggested installation folder or click **Browse** to choose where setup should create a `QMF` subfolder.
+3. Choose how explanations open, whether to start at sign-in, and whether to create a desktop shortcut. Click **Next**.
+4. Choose how to set up AI. **Use Eco-GPU** is checked by default on compatible NVIDIA PCs. Clear it to use the bundled CPU engine offline. QMF saves all model and engine downloads in its installation folder.
+
+   - **Download a recommended model** offers Qwen3.5 4B (2.74 GB), 2B (1.28 GB), or 9B Q6_K (7.46 GB, requires more resources).
+   - **Use an existing GGUF model** lets you browse for a chat or instruction-tuned model. QMF reads the file in place and checks that it generates text. Quality varies by model.
+   - **Continue without AI** installs the offline dictionary. Choose **Set up AI** from the tray or a lookup popup whenever you're ready.
+
 5. When setup confirms the installation is complete, click **Launch Quick Meaning Finder**. Look for the blue magnifying glass in the Windows system tray and select some text to try it.
 
 Setup restores its window when the installation succeeds or fails. If Windows keeps another app in front, the setup button flashes in the taskbar.
@@ -26,7 +33,7 @@ If setup reports a missing Windows library, use the link in the setup window to 
 
 To update existing installation, first uninstall everything, download new release and install again (sounds kind of dumb Ik)
 
-To uninstall, double-click **Uninstall.exe** in the installation folder and confirm. It closes Quick Meaning Finder and removes everything.
+To uninstall, double-click **Uninstall.exe** in the installation folder and confirm. QMF removes its downloaded presets, engine, settings, and cache. Saved Terms and GGUF files selected outside the installation folder stay on disk.
 
 ### Run from source
 
@@ -38,7 +45,7 @@ cd Quick-Meaning-Finder
 .\start.bat
 ```
 
-`start.bat` opens setup and launches the app in the system tray. Choose Qwen3.5 2B, 4B, or the experimental 9B Q6_K model. Run `start.bat` again to change these settings. Press Enter to keep your current choices.
+`start.bat` opens setup and launches the app in the system tray. Choose Qwen3.5 2B, 4B, or 9B Q6_K (requires more resources). Run `start.bat` again to change these settings. Press Enter to keep your current choices.
 
 ## Usage
 
@@ -51,17 +58,21 @@ cd Quick-Meaning-Finder
 - Click **Save** to keep the selected text and explanation. Open **Saved Terms** from the tray to browse saves grouped by date, search the saved text and meanings, or sort alphabetically. Expand an entry to see its source and copy the text or meaning. Choose **Compact** or **Full meanings** to change how much text appears in the list.
 - Click **Ask a Follow-Up** after a result to ask up to four questions in the same popup. Ask for simpler explanations, examples, or how a related idea works in practice. The local model uses the selected text and earlier turns as context. With long inputs, it uses the most recent turns that fit. **Copy Answer** and **Save** include completed replies.
 - Click **Retry with AI** to generate a fresh explanation for the current selection. This skips the dictionary and AI cache.
+- In dictionary-only mode, **Retry with AI** and **Ask a Follow-Up** show a short prompt beside **Set up AI**. Choose **Set up AI** to enable the feature without reinstalling QMF.
 - If the AI reaches its reply limit, QMF automatically tries once more when there is room for a longer reply. **Incomplete answer** marks a partial reply that QMF excludes from the cache and saved terms.
 - Right-click the tray icon to change modes at any time.
-- The tray menu shows the configured model's filename under **Configured model**, even when the model is unloaded.
-- Choose **Switch Model** from the tray menu to choose Qwen3.5 2B, 4B, or 9B Q6_K. The app downloads the model if needed, keeps the previous download, and switches while staying in the tray.
+- Choose **AI Setup** to change to another GGUF file. If you move the file, choose **Locate model**. **Disable AI** keeps dictionary lookups and matching cached answers available.
+- On a compatible NVIDIA PC, choose **Enable Eco-GPU** to download GPU support. QMF uses the same model file. Toggle **Use Eco-GPU** to switch between GPU and CPU.
+- **Switch Model** lists GGUFs in the app’s `models` folder and files you’ve set up elsewhere. Choose **Locate** to reconnect a moved file or **Add Model** to browse for another file or download a missing preset. Presets already in the folder appear grayed out.
 - To quit, choose **Exit** from the tray menu or run `end.bat`.
 
 Both the mouse trigger and the shortcut skip apps in `excluded_processes` and exclusive fullscreen Direct3D games.
 
 ## Settings
 
-Open `data/config.json` from the tray menu to change the hotkey, excluded apps, or idle timeout. After saving manual edits, choose **Exit** from the tray menu and relaunch Quick Meaning Finder to apply them. The model unloads after 60 seconds of inactivity by default in both CPU and GPU modes. The tray menu also lets you clear the cache, unload the model, switch between CPU and GPU when available, and enable launch at sign-in.
+Open `data/config.json` from the tray menu to change the hotkey, excluded apps, or idle timeout. After saving manual edits, choose **Exit** from the tray menu and relaunch Quick Meaning Finder to apply them. The model unloads after 150 seconds of inactivity by default in both CPU and GPU modes. The tray menu also lets you clear the cache, unload the model, switch between CPU and GPU when available, and enable launch at sign-in.
+
+QMF stores the active model in `model_path` and remembers previously configured files in `known_models`. The tray updates `ai_enabled` when you enable or disable AI. The `ai_hint_seen` setting records whether QMF has shown the first dictionary-miss explanation. [Example configuration](config.example.json)
 
 `max_tokens` sets the reply limit for the initial explanation. `follow_up_max_tokens` sets the limit for each follow-up reply.
 
@@ -78,7 +89,7 @@ python -m pip install -r requirements-build.txt
 powershell -ExecutionPolicy Bypass -File .\scripts\build_windows.ps1
 ```
 
-The build prepares and bundles the offline dictionary, then writes `dist/installQMF.exe`. The first build needs internet access to fetch the pinned WordNet release. You can also build it on demand with the [GitHub Actions workflow](.github/workflows/windows-build.yml).
+The build writes `dist/installQMF.exe` with the offline dictionary and CPU engine. The first build downloads pinned versions of WordNet and llama.cpp and verifies their checksums. The build machine supplies the x64 Visual C++ runtime DLLs. You can also build the installer on demand with the [GitHub Actions workflow](.github/workflows/windows-build.yml).
 
 Use `-OutputDirectory .cache` with the build script to write the installer to `.cache`. Run the Windows tests with `python -m unittest discover -s tests -v`.
 

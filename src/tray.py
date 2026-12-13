@@ -11,14 +11,17 @@ the main thread. Gives one-click control over:
 - Exiting cleanly
 """
 
+from collections import Counter
+from pathlib import Path
 import threading
-from typing import Callable
+from typing import Callable, Iterator
 from PIL import Image, ImageDraw
 import pystray
 
-from scripts.download_llm import MODEL_PRESETS, SETUP_MODEL_PRESETS
+from scripts.download_llm import MODEL_PRESETS
 
 from . import __version__
+from .config import MODELS_DIR, is_gguf
 from .windows_theme import prefer_dark_menus
 
 
@@ -59,6 +62,15 @@ def _create_tray_image(
     return img
 
 
+class _TrayIcon(pystray.Icon):
+    def _on_notify(self, wparam, lparam):
+        # Win32 caches the native menu. Refresh paths when the user right-clicks
+        # so moving a file or connecting a drive needs no app restart.
+        if lparam == 0x0205:  # WM_RBUTTONUP
+            self.update_menu()
+        return super()._on_notify(wparam, lparam)
+
+
 class TrayController:
     """Manages the Windows notification-area (system tray) icon."""
 
@@ -70,7 +82,7 @@ class TrayController:
         on_select_paused: Callable[[], None],
         is_gpu_mode: Callable[[], bool],
         on_toggle_gpu_mode: Callable[[], None],
-        get_model_name: Callable[[], str],
+        get_model_path: Callable[[], Path],
         is_model_loaded: Callable[[], bool],
         on_unload_vram: Callable[[], None],
         get_cache_size: Callable[[], int],
@@ -82,9 +94,16 @@ class TrayController:
         is_autostart_enabled: Callable[[], bool] | None = None,
         on_toggle_autostart: Callable[[], None] | None = None,
         is_instant_explain_enabled: Callable[[], bool] | None = None,
-        on_select_model: Callable[[str], None] | None = None,
+        on_select_model: Callable[[Path], None] | None = None,
         get_model_switch_status: Callable[[], str | None] | None = None,
         on_open_saved_terms: Callable[[], None] | None = None,
+        get_known_models: Callable[[], tuple[Path, ...]] = tuple,
+        on_add_model: Callable[[], None] | None = None,
+        ai_action: Callable[[], str | None] = lambda: None,
+        ai_enabled: Callable[[], bool] = lambda: True,
+        has_gpu: Callable[[], bool] = lambda: False,
+        on_setup_ai: Callable[[], None] | None = None,
+        on_disable_ai: Callable[[], None] | None = None,
     ) -> None:
         self._is_auto_float_enabled = is_auto_float_enabled
         self._on_select_float_button = on_select_float_button
@@ -92,7 +111,7 @@ class TrayController:
         self._on_select_paused = on_select_paused
         self._is_gpu_mode = is_gpu_mode
         self._on_toggle_gpu_mode = on_toggle_gpu_mode
-        self._get_model_name = get_model_name
+        self._get_model_path = get_model_path
         self._is_model_loaded = is_model_loaded
         self._on_unload_vram = on_unload_vram
         self._get_cache_size = get_cache_size
@@ -100,6 +119,13 @@ class TrayController:
         self._on_clear_cache = on_clear_cache
         self._on_open_settings = on_open_settings
         self._on_exit = on_exit
+        self._get_known_models = get_known_models
+        self._on_add_model = on_add_model
+        self._ai_action = ai_action
+        self._ai_enabled = ai_enabled
+        self._has_gpu = has_gpu
+        self._on_setup_ai = on_setup_ai
+        self._on_disable_ai = on_disable_ai
         self._can_use_gpu = can_use_gpu or (lambda: True)
         self._is_autostart_enabled = is_autostart_enabled or (lambda: False)
         self._on_toggle_autostart = on_toggle_autostart
@@ -124,12 +150,25 @@ class TrayController:
                 None,
                 enabled=False,
             ),
-            pystray.MenuItem(self._configured_model_label, None, enabled=False),
+            pystray.MenuItem(
+                self._configured_model_label, None, enabled=False, visible=lambda _item: self._ai_enabled(),
+            ),
+            pystray.MenuItem(
+                lambda _item: self._ai_action() or "AI Setup…",
+                lambda: self._on_setup_ai(),
+                enabled=lambda _item: self._get_model_switch_status() is None,
+                visible=lambda _item: self._on_setup_ai is not None,
+            ),
             pystray.MenuItem(
                 lambda _item: self._get_model_switch_status() or "Switch Model",
-                pystray.Menu(*(self._model_choice(key) for key in SETUP_MODEL_PRESETS)),
+                pystray.Menu(self._model_items),
                 enabled=lambda _item: self._on_select_model is not None
                 and self._get_model_switch_status() is None,
+            ),
+            pystray.MenuItem(
+                "Disable AI", lambda: self._on_disable_ai(),
+                visible=lambda _item: self._on_disable_ai is not None and self._ai_enabled(),
+                enabled=lambda _item: self._get_model_switch_status() is None,
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(
@@ -157,11 +196,13 @@ class TrayController:
                 lambda _item: (
                     "Use Eco-GPU (NVIDIA VRAM)"
                     if self._can_use_gpu()
-                    else "GPU Unavailable (CPU Mode)"
+                    else "Enable Eco-GPU…" if self._has_gpu() else "GPU Unavailable (CPU Mode)"
                 ),
                 self._handle_toggle_gpu,
                 checked=lambda _item: self._can_use_gpu() and self._is_gpu_mode(),
-                enabled=lambda _item: self._can_use_gpu(),
+                visible=lambda _item: self._ai_action() is None,
+                enabled=lambda _item: (self._can_use_gpu() or self._has_gpu())
+                and self._get_model_switch_status() is None,
             ),
             pystray.MenuItem(
                 lambda _item: (
@@ -170,6 +211,7 @@ class TrayController:
                     else "Model Unloaded (0 MB VRAM)"
                 ),
                 self._handle_unload_vram,
+                visible=lambda _item: self._ai_action() is None,
                 enabled=lambda _item: self._is_model_loaded(),
             ),
             pystray.Menu.SEPARATOR,
@@ -201,7 +243,7 @@ class TrayController:
         self._stopped_event.clear()
         paused = not self._is_auto_float_enabled()
         instant = self._is_auto_float_enabled() and self._is_instant_explain_enabled()
-        self._icon = pystray.Icon(
+        self._icon = _TrayIcon(
             name="QuickMeaningFinder",
             icon=_create_tray_image(paused=paused, instant_explain=instant),
             title="Quick Meaning Finder",
@@ -209,23 +251,37 @@ class TrayController:
         )
         self._icon.run_detached(setup=self._on_icon_setup)
 
-    def _model_choice(self, key: str) -> pystray.MenuItem:
-        preset = MODEL_PRESETS[key]
+    def _model_items(self) -> Iterator[pystray.MenuItem]:
+        paths = set(self._get_known_models())
+        if self._ai_enabled() and self._get_model_path().is_file():
+            paths.add(self._get_model_path())
+        paths.update(path for path in MODELS_DIR.glob("*.gguf") if is_gguf(path))
+        names = Counter(path.name.casefold() for path in paths)
+        presets = {MODELS_DIR / item["filename"]: item["name"] for item in MODEL_PRESETS.values()}
+        for path in sorted(paths, key=lambda item: (item.name.casefold(), str(item))):
+            label = presets.get(path, path.name)
+            if names[path.name.casefold()] > 1:
+                label += f" · {path.parent}"
+            if not path.is_file():
+                label = f"Locate {label}…"
+            yield self._model_choice(path, label.replace("&", "&&"))
+        if self._on_add_model:
+            yield pystray.Menu.SEPARATOR
+            yield pystray.MenuItem("Add Model…", self._on_add_model)
 
+    def _model_choice(self, path: Path, label: str) -> pystray.MenuItem:
         def select(_icon, _item) -> None:
             if self._on_select_model is not None:
-                self._on_select_model(key)
+                self._on_select_model(path)
 
         return pystray.MenuItem(
-            preset["name"],
-            select,
-            checked=lambda _item: preset["filename"].casefold()
-            == self._get_model_name().casefold(),
+            label, select,
+            checked=lambda _item: self._ai_enabled() and path == self._get_model_path() and path.is_file(),
             radio=True,
         )
 
     def _configured_model_label(self, _item) -> str:
-        name = self._get_model_name().replace("&", "&&")  # Escape Win32 menu mnemonics.
+        name = self._get_model_path().name.replace("&", "&&")  # Escape Win32 menu mnemonics.
         return f"Configured model: {name}"
 
     def _on_icon_setup(self, icon: pystray.Icon) -> None:

@@ -193,6 +193,7 @@ class CaptureTests(unittest.TestCase):
     def test_shutdown_waits_for_confirmed_copy_before_closing_owner(self):
         app = self.make_app()
         app._shutdown_lock = threading.Lock()
+        app._switch_cancel = threading.Event()
         app._cancel_active_stream = Mock()
         app.tray = app.cache = None
         app.mouse_monitor, app.hotkey_listener, app.server = Mock(), Mock(), Mock()
@@ -286,7 +287,7 @@ class CaptureTests(unittest.TestCase):
     def make_app():
         app = main.QuickMeaningApp.__new__(main.QuickMeaningApp)
         app.config = Mock(excluded_processes=())
-        app.popup = Mock(clipboard_hwnd=300)
+        app.popup = Mock(clipboard_hwnd=300, setup_open=False)
         app.popup.post_dismiss_on_input.return_value = False
         app._capture_lock = threading.Lock()
         app._capture_request = None

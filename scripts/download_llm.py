@@ -26,7 +26,7 @@ LLAMA_RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases?p
 LLAMA_RELEASES_HTML = "https://github.com/ggml-org/llama.cpp/releases"
 
 # Curated GGUF models hosted on Hugging Face.
-EXPERIMENTAL_MODEL = "qwen3.5-9b-q6-k"
+QWEN_9B = "qwen3.5-9b-q6-k"
 MODEL_PRESETS = {
     "qwen3.5-2b": {
         "name": "Qwen3.5 2B",
@@ -40,8 +40,8 @@ MODEL_PRESETS = {
         "filename": "Qwen3.5-4B-Q4_K_M.gguf",
         "description": "Larger model with higher memory use (~2.74 GB download)",
     },
-    EXPERIMENTAL_MODEL: {
-        "name": "Qwen3.5 9B Q6_K (Experimental)",
+    QWEN_9B: {
+        "name": "Qwen3.5 9B Q6_K (Requires more resources)",
         "repo": "unsloth/Qwen3.5-9B-GGUF",
         "filename": "Qwen3.5-9B-Q6_K.gguf",
         "description": "7.46 GB download. Uses more RAM or VRAM while running and may be slow on CPU.",
@@ -55,7 +55,7 @@ MODEL_PRESETS = {
 }
 
 USER_AGENT = "QuickMeaningFinder-Downloader/1.0"
-SETUP_MODEL_PRESETS = ("qwen3.5-2b", "qwen3.5-4b", EXPERIMENTAL_MODEL)
+SETUP_MODEL_PRESETS = ("qwen3.5-2b", "qwen3.5-4b", QWEN_9B)
 DownloadProgress = Callable[[str, int, int], None]
 
 

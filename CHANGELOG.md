@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.5.0 (unreleased)
+
+- Install the dictionary on its own or use a local GGUF offline with the bundled CPU engine. Eco-GPU is selected by default on compatible NVIDIA PCs.
+- Set up or disable AI from the tray. Dictionary-only lookups keep the AI buttons available and explain how to enable them.
+- Switch between local models, reconnect moved files, and add new models from the tray. Setup saves downloads in the QMF installation folder.
+- **Add Model** grays out presets already in the models folder. External GGUF files stay in place, and QMF keeps separate cached answers for files with the same name in different folders.
+
 ## v1.4.7
 
 - Simplified AI cache lookups. QMF uses the case-sensitive key directly and skips a second capitalization check on each hit.
@@ -83,7 +90,7 @@ See the [README](README.md) for setup, shortcuts, and saved terms.
 - Added an offline English dictionary based on Open English WordNet 2025. Lookups check the entire selection in the dictionary, then the AI cache, then the configured local model.
 - Renamed the popup action to **Retry with AI**. It generates a fresh AI answer even when the popup already shows a dictionary or cached answer.
 - Added `Ctrl+Alt+Shift+Space` to toggle **Instant Explain Mode**.
-- Added **Qwen3.5 9B Q6_K** as an experimental model in setup and **Switch Model**. The download is 7.46 GB. It uses more RAM or VRAM than the smaller presets and may be slow on CPU. Qwen3.5 4B remains the recommended setup choice.
+- Added **Qwen3.5 9B Q6_K** in setup and **Switch Model**. The download is 7.46 GB. It uses more RAM or VRAM than the smaller presets and may be slow on CPU. Qwen3.5 4B remains the recommended setup choice.
 - The Windows download is now named `installQMF.exe`. Setup places `QuickMeaningFinder.exe` and `Uninstall.exe` in the installation folder.
 
 ### Install or update

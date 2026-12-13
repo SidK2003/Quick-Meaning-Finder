@@ -50,8 +50,9 @@ import subprocess
 import sys
 import threading
 
-from scripts.download_llm import MODEL_PRESETS, download_model
+from scripts.download_llm import MODEL_PRESETS
 
+from .ai_setup import prepare_ai
 from .autostart import is_autostart_enabled, set_autostart
 from .cache_db import DefinitionCache
 from .capture import (
@@ -60,6 +61,8 @@ from .capture import (
 )
 from .config import (
     APP_ROOT,
+    AppConfig,
+    ai_preferences,
     DATA_DIR,
     IS_FROZEN,
     MODELS_DIR,
@@ -109,13 +112,10 @@ class QuickMeaningApp:
 
         # Automatic GPU check with clean fallback to CPU mode if needed
         self._gpu_status = detect_nvidia_gpu()
-        self._cuda_backend_available = has_cuda_backend(self.config.server_exe)
-        self._can_use_gpu = (
-            self._gpu_status.has_nvidia_gpu and self._cuda_backend_available
-        )
+        self._can_use_gpu = self._gpu_status.has_nvidia_gpu and has_cuda_backend(self.config.server_exe)
         self._gpu_fallback_notice: str | None = None
 
-        if self.config.gpu_layers > 0 and not self._can_use_gpu:
+        if self.config.ai_enabled and self.config.gpu_layers > 0 and not self._can_use_gpu:
             self.config.gpu_layers = 0
             if not self._gpu_status.has_nvidia_gpu:
                 self._gpu_fallback_notice = (
@@ -148,11 +148,15 @@ class QuickMeaningApp:
         self._model_lock = threading.Lock()
         self._is_shutting_down = False
         self._model_switch_status: str | None = None
+        self._switch_cancel = threading.Event()
 
         self.popup = MeaningPopupManager(
             on_close_request=self._cancel_active_stream,
             on_float_click=self._on_float_button_clicked,
             on_retry_request=self._handle_retry_request,
+            on_setup_ai=self._request_ai_setup,
+            ai_action=self._ai_action,
+            ai_miss_message=self._ai_miss_message,
             on_follow_up=self._handle_follow_up,
             saved_terms=SavedTermsStore(DATA_DIR / "saved_terms.db"),
             float_timeout_ms=self.config.float_button_timeout_ms,
@@ -179,7 +183,9 @@ class QuickMeaningApp:
                 on_select_paused=lambda: self._set_selection_mode("paused"),
                 is_gpu_mode=lambda: self.config.gpu_layers > 0,
                 on_toggle_gpu_mode=self._toggle_gpu_mode,
-                get_model_name=lambda: self.config.model_path.name,
+                get_model_path=lambda: self.config.model_path,
+                get_known_models=lambda: self.config.known_models,
+                on_add_model=lambda: self._request_ai_setup(add_model=True),
                 is_model_loaded=self.server.is_running,
                 on_unload_vram=lambda: self.server.unload("tray manual unload"),
                 get_cache_size=lambda: self.cache.size_bytes() if self.cache else 0,
@@ -188,6 +194,11 @@ class QuickMeaningApp:
                 on_open_settings=self._open_user_settings,
                 on_exit=self.shutdown,
                 can_use_gpu=lambda: self._can_use_gpu,
+                has_gpu=lambda: self._gpu_status.has_nvidia_gpu,
+                ai_action=self._ai_action,
+                ai_enabled=lambda: self.config.ai_enabled,
+                on_setup_ai=self._request_ai_setup,
+                on_disable_ai=self._disable_ai,
                 is_autostart_enabled=is_autostart_enabled,
                 on_toggle_autostart=self._toggle_autostart,
                 is_instant_explain_enabled=lambda: self._instant_explain_enabled,
@@ -262,6 +273,7 @@ class QuickMeaningApp:
             if self._is_shutting_down:
                 return
             self._is_shutting_down = True
+            self._switch_cancel.set()
 
         self._dismiss_capture()
         self._cancel_active_stream()
@@ -281,6 +293,10 @@ class QuickMeaningApp:
     # -----------------------------------------------------------------------
     def _build_startup_notification(self) -> str:
         """Build a clear first-launch / startup tray toast message."""
+        if not self.config.ai_enabled:
+            return f"Dictionary ready ({self.config.hotkey}). Set up AI anytime from the tray."
+        if self._ai_action():
+            return "Dictionary ready. Open AI setup from the tray to restore local AI."
         if self._gpu_fallback_notice:
             return (
                 f"{self._gpu_fallback_notice}. "
@@ -348,18 +364,85 @@ class QuickMeaningApp:
         self._set_selection_mode(self._mode_before_instant if enabled else "instant")
         self._refresh_tray()
 
+    def _ai_action(self) -> str | None:
+        """Return the recovery action for the popup and tray, or None when ready."""
+        if not self.config.ai_enabled:
+            return "Set up AI"
+        if not self.config.model_path.is_file():
+            return "Locate model"
+        if not self.config.server_exe.is_file():
+            return "Set up AI"
+        return None
+
+    def _ai_miss_message(self) -> str:
+        if self.config.ai_enabled:
+            if not self.config.model_path.is_file():
+                return "Model missing. Locate the file or choose another model."
+            return "The AI engine is missing. Open setup to restore it."
+        message = "No dictionary entry found."
+        with self._model_lock:
+            if not self.config.ai_hint_seen:
+                self.config.ai_hint_seen = True
+                message += "\n\nSet up AI to explain unfamiliar words and sentences."
+                try:
+                    update_user_config({"ai_hint_seen": True})
+                except (OSError, ValueError) as error:
+                    print(f"Could not save AI hint preference: {error}")
+        return message
+
+    def _request_ai_setup(
+        self, *, enable_gpu: bool = False, add_model: bool = False, locate: Path | None = None,
+    ) -> None:
+        with self._shutdown_lock:
+            if self._is_shutting_down or self._model_switch_status is not None:
+                return
+            self._model_switch_status = "Setting up AI…"
+        self._refresh_tray()
+        self.popup.post_setup_ai(lambda: self._open_ai_setup(enable_gpu, add_model, locate))
+
+    def _open_ai_setup(self, enable_gpu: bool, add_model: bool, locate: Path | None) -> None:
+        from .first_run import run_first_setup
+
+        try:
+            self._dismiss_capture()
+            self.server.unload("AI setup")
+            run_first_setup(
+                replace(self.config), parent=self.popup.root, apply_ai=self._apply_ai,
+                enable_gpu=enable_gpu, add_model=add_model, locate=locate,
+            )
+        finally:
+            self._model_switch_status = None
+            self._refresh_tray()
+
+    def _apply_ai(self, candidate: AppConfig) -> None:
+        """Commit only AI preferences, preserving tray edits made during setup."""
+        with self._model_lock, self._shutdown_lock:
+            if self._is_shutting_down:
+                return
+            self._cancel_active_stream()
+            self.popup.post_close_card(self._request_counter)
+            self.server.unload("AI settings changed")
+            update_user_config(ai_preferences(candidate))
+            self.config.ai_enabled = candidate.ai_enabled
+            self.config.model_path = candidate.model_path
+            self.config.known_models = candidate.known_models
+            self.config.server_exe = candidate.server_exe
+            self.config.gpu_layers = candidate.gpu_layers
+            self._can_use_gpu = self._gpu_status.has_nvidia_gpu and has_cuda_backend(candidate.server_exe)
+        self._refresh_tray()
+
+    def _disable_ai(self) -> None:
+        if self._model_switch_status is None:
+            self._apply_ai(replace(self.config, ai_enabled=False, gpu_layers=0))
+
     def _toggle_gpu_mode(self) -> None:
-        if not self._can_use_gpu:
-            self.config.gpu_layers = 0
-            print("[tray] GPU mode unavailable on this machine; staying in CPU mode.")
+        if self._model_switch_status is not None or self._ai_action():
             return
-        use_gpu = self.config.gpu_layers == 0
-        self.config.gpu_layers = 99 if use_gpu else 0
-        mode_label = "Eco-GPU" if use_gpu else "CPU-only (0 MB VRAM)"
-        print(f"[tray] Switching compute mode to {mode_label}...")
-        self.server.unload("compute mode switched")
-        if USER_CONFIG_FILE.exists():
-            self._save_settings()
+        if not self._can_use_gpu:
+            if self._gpu_status.has_nvidia_gpu:
+                self._request_ai_setup(enable_gpu=True)
+            return
+        self._apply_ai(replace(self.config, gpu_layers=0 if self.config.gpu_layers else 99))
 
     def _toggle_autostart(self) -> None:
         new_state = not is_autostart_enabled()
@@ -393,71 +476,40 @@ class QuickMeaningApp:
         with self._model_lock:
             save_user_config(self.config)
 
-    def _switch_model(self, preset: str) -> None:
-        model = MODEL_PRESETS[preset]
-        model_path = MODELS_DIR / model["filename"]
+    def _switch_model(self, model_path: Path) -> None:
+        if not model_path.is_file():
+            self._request_ai_setup(locate=model_path)
+            return
         with self._shutdown_lock:
-            if (
-                self._is_shutting_down
-                or self._model_switch_status is not None
-                or model_path == self.config.model_path
-            ):
+            if self._is_shutting_down or self._model_switch_status is not None:
                 return
-            self._model_switch_status = f"Preparing {model['name']}…"
+            if model_path == self.config.model_path and not self._ai_action():
+                return
+            self._model_switch_status = f"Preparing {model_path.name}…"
         self._refresh_tray()
         threading.Thread(
-            target=self._prepare_model_switch,
-            args=(preset, model_path),
-            name="ModelSwitch",
-            daemon=True,
+            target=self._prepare_model_switch, args=(model_path,), name="ModelSwitch",
         ).start()
 
-    def _prepare_model_switch(self, preset: str, model_path: Path) -> None:
-        name = MODEL_PRESETS[preset]["name"]
-
-        def report(_filename: str, downloaded: int, total: int) -> None:
-            if self._is_shutting_down:
+    def _prepare_model_switch(self, model_path: Path) -> None:
+        def report(_message: str, *_progress: int) -> None:
+            if self._switch_cancel.is_set():
                 raise InterruptedError("The app is closing.")
-            if total:
-                progress = f"{min(100, downloaded * 20 // total * 5)}%"
-            else:
-                progress = f"{downloaded // 25_000_000 * 25} MB"
-            status = f"Downloading {name} ({progress})"
-            if status != self._model_switch_status:
-                self._model_switch_status = status
-                self._refresh_tray()
 
         try:
-            candidate = replace(self.config, model_path=model_path)
-            if not candidate.has_model():
-                if self.tray is not None and self.config.tray_notifications:
-                    self.tray.notify(
-                        f"Downloading {name} in the background. Check the tray menu for progress."
-                    )
-                download_model(preset, force=True, progress=report)
-                if not candidate.has_model():
-                    raise OSError(
-                        f"The downloaded model could not be read at {model_path}."
-                    )
-            with self._model_lock, self._shutdown_lock:
-                if self._is_shutting_down:
-                    return
-                with self._stream_lock:
-                    if self._cancel_event is not None:
-                        self._cancel_event.set()
-                        self.popup.post_close_card(self._request_counter)
-                self.server.unload("model switched")
-                update_user_config(
-                    {"model_path": model_path.relative_to(APP_ROOT).as_posix()}
-                )
-                self.config.model_path = model_path
+            self._cancel_active_stream()
+            self.popup.post_close_card(self._request_counter)
+            self.server.unload("model switch")
+            candidate = prepare_ai(
+                self.config, APP_ROOT, "local", model_path, self.config.gpu_layers > 0,
+                report, self._switch_cancel,
+            )
+            self._apply_ai(candidate)
         except Exception as error:
             if not self._is_shutting_down:
-                print(f"[model] Could not switch to {name}: {error}")
+                print(f"[model] Could not switch to {model_path}: {error}")
                 if self.tray is not None:
-                    self.tray.notify(
-                        f"Could not switch to {name}. Your current model is still active."
-                    )
+                    self.tray.notify(f"Could not load {model_path.name}. Check the file in AI Setup.")
         finally:
             self._model_switch_status = None
             self._refresh_tray()
@@ -488,7 +540,7 @@ class QuickMeaningApp:
             self.popup.post_hide_float_button()
 
     def _on_selection_candidate(self, x: int, y: int, hwnd: int) -> None:
-        if self._auto_float_enabled:
+        if self._auto_float_enabled and not self.popup.setup_open:
             self._start_capture(hwnd, x, y, automatic=True)
 
     def _on_float_button_clicked(self, request: SelectionRequest, x: int, y: int) -> None:
@@ -502,7 +554,7 @@ class QuickMeaningApp:
             self._launch_capture(request, x, y, automatic=True)
 
     def _on_hotkey_triggered(self, hwnd: int) -> None:
-        if self.popup.post_dismiss_on_input():
+        if self.popup.setup_open or self.popup.post_dismiss_on_input():
             return
         x, y = get_cursor_pos()
         self._start_capture(hwnd, x, y, automatic=False)
@@ -555,6 +607,9 @@ class QuickMeaningApp:
 
     def _handle_retry_request(self, term: str) -> None:
         """Bypass both local lookups and generate a fresh AI explanation."""
+        if self._ai_action():
+            self._request_ai_setup()
+            return
         req_id, cancel_event = self._next_request()
         self.popup.post_switch_request(req_id, status="Retrying with AI...")
 
@@ -568,6 +623,9 @@ class QuickMeaningApp:
     def _handle_follow_up(
         self, req_id: int, term: str, answer: str, question: str, history: FollowUpHistory,
     ) -> int | None:
+        if self._ai_action():
+            self._request_ai_setup()
+            return None
         with self._stream_lock:
             if req_id != self._request_counter or self._cancel_event is None or self._cancel_event.is_set():
                 return None
@@ -615,24 +673,30 @@ class QuickMeaningApp:
 
             with self._model_lock:
                 model_path = self.config.model_path
+            # Keep legacy keys for managed models and distinguish external files with identical names.
             model_name = model_path.name
+            cache_key = model_name if model_path.parent == MODELS_DIR else os.path.normcase(str(model_path))
             prompt = term if follow_up is None else follow_up[1]
             source = next(
                 (
                     preset["name"] for preset in MODEL_PRESETS.values()
-                    if preset["filename"].casefold() == model_name.casefold()
+                    if MODELS_DIR / preset["filename"] == model_path
                 ),
                 model_path.stem,
             )
             if app_status_reply(prompt) is not None:
                 source = "Quick Meaning Finder"
             if self.cache is not None and use_lookup_sources:
-                cached = self.cache.get(term, model_name)
+                cached = self.cache.get(term, cache_key)
                 if cancel_event.is_set():
                     return
                 if cached:
                     self.popup.post_lookup_result(req_id, cached, "Cached AI", source=source)
                     return
+
+            if self._ai_action():
+                self.popup.post_ai_miss(req_id)
+                return
 
             collected: list[str] = []
 
@@ -672,7 +736,7 @@ class QuickMeaningApp:
                 if not full_answer:
                     raise RuntimeError("The model returned an empty answer.")
                 if self.cache is not None and follow_up is None:
-                    self.cache.put(term, model_name, full_answer)
+                    self.cache.put(term, cache_key, full_answer)
                     self._refresh_tray()
                 self.popup.post_done(req_id, source=source)
 
@@ -744,17 +808,12 @@ def main() -> int:
 
     cfg_preview = load_config(prepare_environment=not IS_FROZEN)
     has_saved_settings = USER_CONFIG_FILE.is_file()
-    needs_setup = IS_FROZEN and not (
-        has_saved_settings
-        and cfg_preview.server_exe.is_file()
-        and cfg_preview.has_model()
-    )
-    # A leftover registry entry is not enough to treat an incomplete installation as configured.
-    choose_folder = needs_setup and not has_saved_settings
+    # A missing external drive or engine should still allow dictionary lookups.
+    needs_setup = IS_FROZEN and not has_saved_settings
     if needs_setup and args.autostart:
         return 0
 
-    instance_lock = SingleInstanceLock(None if choose_folder else cfg_preview.pid_path)
+    instance_lock = SingleInstanceLock(None if needs_setup else cfg_preview.pid_path)
     if not instance_lock.acquire():
         msg = "Quick Meaning Finder is already running in your system tray."
         print(msg)
@@ -768,7 +827,7 @@ def main() -> int:
         return 0
 
     atexit.register(instance_lock.release)
-    if not choose_folder:
+    if not needs_setup:
         _ensure_stdio_for_background(cfg_preview.app_log_path)
 
     if REGISTERED_INSTALL_FOLDER is not None and has_saved_settings:
@@ -796,17 +855,13 @@ def main() -> int:
 
     if needs_setup:
         from .first_run import run_first_setup
+        from .install_location import EXECUTABLE_NAME
 
-        folder = run_first_setup(cfg_preview, choose_folder=choose_folder)
-        if folder is None:
-            instance_lock.release()
-            return 0
-        if choose_folder:
-            from .install_location import EXECUTABLE_NAME
-
-            instance_lock.release()
+        folder = run_first_setup(cfg_preview, choose_folder=True)
+        instance_lock.release()
+        if folder is not None:
             _launch_process([str(folder / EXECUTABLE_NAME), *sys.argv[1:]], folder)
-            return 0
+        return 0
 
     shutdown_signal = ShutdownSignal()
     shutdown_signal.create()

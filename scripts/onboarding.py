@@ -122,6 +122,7 @@ def run_onboarding(no_launch: bool = False) -> int:
         print("=" * 68)
         print()
 
+    print(f"All model and engine downloads are saved in {PROJECT_ROOT}.")
     prepare_dictionary()
 
     # 1. Set up the runtime and show the compute mode.

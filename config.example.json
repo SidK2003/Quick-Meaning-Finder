@@ -1,7 +1,10 @@
 {
   "_note": "After saving edits, choose Exit from the Quick Meaning Finder tray menu and relaunch the app.",
+  "ai_enabled": true,
+  "ai_hint_seen": false,
   "model_path": "models/Qwen3.5-2B-Q4_K_M.gguf",
-  "server_exe": "runtime/llama/llama-server.exe",
+  "known_models": ["models/Qwen3.5-2B-Q4_K_M.gguf"],
+  "server_exe": "runtime/llama/cuda/llama-server.exe",
   "host": "127.0.0.1",
   "port": 8765,
   "gpu_layers": 99,

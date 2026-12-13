@@ -29,7 +29,7 @@ def _managed_path(root: Path, relative: str) -> Path:
 
 def _remove_app_files(root: Path) -> None:
     files = [
-        "data/config.json", "data/app.log", "data/llama-server.log", "data/app.pid",
+        "data/config.json", "data/app.log", "data/ai-setup.log", "data/llama-server.log", "data/app.pid",
         "data/cache.db", "data/cache.db-wal", "data/cache.db-shm", "data/cache.db-journal",
     ]
     for model in MODEL_PRESETS.values():
@@ -42,7 +42,10 @@ def _remove_app_files(root: Path) -> None:
     parents = [_managed_path(root, name) for name in ("data", "models", "runtime", ".cache")]
 
     if runtime.is_dir():
-        stop_bundled_server(_managed_path(root, "runtime/llama/llama-server.exe"))
+        for folder in ("runtime/llama", "runtime/llama/cpu", "runtime/llama/cuda"):
+            server = _managed_path(root, f"{folder}/llama-server.exe")
+            if server.is_file():
+                stop_bundled_server(server)
     # PyInstaller's bootloader can keep its executable open briefly after the app lets go of its lock.
     deadline = time.monotonic() + 5
     while True:

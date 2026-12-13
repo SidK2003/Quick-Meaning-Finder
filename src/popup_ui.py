@@ -163,6 +163,9 @@ class MeaningPopupManager:
         float_timeout_ms: int = 3500,
         on_follow_up: Callable[[int, str, str, str, FollowUpHistory], int | None] | None = None,
         saved_terms: SavedTermsStore | None = None,
+        ai_action: Callable[[], str | None] = lambda: None,
+        on_setup_ai: Callable[[], None] | None = None,
+        ai_miss_message: Callable[[], str] = lambda: "No dictionary entry found.",
     ) -> None:
         _enable_dpi_awareness()
 
@@ -170,6 +173,10 @@ class MeaningPopupManager:
         self._on_float_click = on_float_click
         self._on_retry_request = on_retry_request
         self._on_follow_up = on_follow_up
+        self._ai_action = ai_action
+        self._on_setup_ai = on_setup_ai
+        self._ai_miss_message = ai_miss_message
+        self.setup_open = False
         self._saved_terms = saved_terms
         self._saved_terms_window: SavedTermsWindow | None = None
         self._float_timeout_ms = float_timeout_ms
@@ -271,6 +278,27 @@ class MeaningPopupManager:
     def post_notice(self, request_id: int, title: str, message: str, x: int, y: int) -> None:
         self._ui_queue.put(("notice", request_id, title, message, x, y))
 
+    def post_ai_miss(self, request_id: int) -> None:
+        self._ui_queue.put(("ai_miss", request_id))
+
+    def post_setup_ai(self, open_setup: Callable[[], None]) -> None:
+        self._ui_queue.put(("setup_ai", open_setup))
+
+    def _open_ai_setup(self, open_setup: Callable[[], None]) -> None:
+        self.setup_open = True
+        if self._popup is not None:
+            if self._is_streaming:
+                self.close_popup()
+            else:
+                self._popup.withdraw()
+        try:
+            open_setup()
+        finally:
+            self.setup_open = False
+            if self._popup is not None:
+                self._popup.deiconify()
+                self._set_streaming(False)
+
     def post_show_float_button(self, request: SelectionRequest, x: int, y: int) -> None:
         """Show the tiny quick-search pill near `(x, y)` without stealing focus."""
         self._ui_queue.put(("show_float", request, x, y))
@@ -288,7 +316,7 @@ class MeaningPopupManager:
     def post_dismiss_on_input(self, clicked_window: int | None = None) -> bool:
         """Report whether a card is open and dismiss it on outside input if unpinned."""
         popup = self._popup
-        if popup is None:
+        if self.setup_open or popup is None:
             return False
         # Use the window hit at button-down even if the card has since moved.
         if not self._is_pinned and (clicked_window is None or clicked_window != self._popup_hwnd):
@@ -317,8 +345,22 @@ class MeaningPopupManager:
                     self._destroy_popup()
                     if self._saved_terms_window is not None:
                         self._saved_terms_window.close()
+                    if self.setup_open:
+                        for child in self.root.winfo_children():
+                            if isinstance(child, tk.Toplevel):
+                                child.destroy()
                     self.root.quit()
                     return
+
+                elif kind == "setup_ai":
+                    # Continue servicing shutdown and tray events during wait_window.
+                    self.root.after_idle(self._open_ai_setup, event[1])
+
+                elif kind == "ai_miss":
+                    if self._popup is not None and event[1] == self._current_request_id:
+                        self._replace_body_text(self._ai_miss_message(), tag="muted")
+                        self._set_status("Dictionary")
+                        self._set_streaming(False)
 
                 elif kind == "show_float":
                     _, request, x, y = event
@@ -599,6 +641,15 @@ class MeaningPopupManager:
             width=20,
         )
         self._status_label.pack(side="right", fill="x", expand=True)
+
+        self._setup_row = tk.Frame(footer, bg=BG_CARD)
+        self._setup_btn = _action_button(self._setup_row, "Set up AI", self._on_setup_ai)
+        self._setup_btn.pack(side="left")
+        self._setup_hint = tk.Label(
+            self._setup_row, text="", bg=BG_CARD, fg=TEXT_PRIMARY, font=("Segoe UI", 8),
+            justify="left", anchor="w", wraplength=240,
+        )
+        self._setup_hint.pack(side="left", fill="x", expand=True, padx=(7, 0))
         body_frame.pack(fill="both", expand=True, padx=12, pady=(10, 8))
 
         win.bind("<KeyPress>", self._on_popup_key)
@@ -739,7 +790,15 @@ class MeaningPopupManager:
         has_term = bool(self._current_term)
         ready = has_term and not streaming
         answered = ready and bool(self._current_answer.strip())
-        can_ask = answered and self._on_follow_up is not None and len(self._follow_ups) < MAX_FOLLOW_UPS
+        action = self._ai_action() if ready else None
+        setup_was_visible = bool(self._setup_row.winfo_manager())
+        self._setup_hint.config(text="")
+        if action:
+            self._setup_btn.config(text=action)
+            self._setup_row.pack(fill="x", pady=(5, 0))
+        else:
+            self._setup_row.pack_forget()
+        can_ask = not action and answered and self._on_follow_up is not None and len(self._follow_ups) < MAX_FOLLOW_UPS
         if self._follow_up_entry is not None:
             self._follow_up_entry.config(state="readonly" if streaming else "normal")
         for button, enabled in (
@@ -747,11 +806,24 @@ class MeaningPopupManager:
             (self._copy_btn, answered),
             (self._copy_selection_btn, bool(self._original_text)),
             (self._save_btn, answered and self._saved_terms is not None),
-            (self._follow_up_btn, can_ask),
+            (self._follow_up_btn, can_ask or bool(action)),
             (self._ask_btn, can_ask),
         ):
             if button is not None:
                 button.config(state="normal" if enabled else "disabled")
+
+        if setup_was_visible or action:
+            self._resize_to_fit_text(layout_changed=True)
+
+    def _prompt_ai_setup(self, feature: str) -> bool:
+        action = self._ai_action()
+        if not action:
+            return False
+        self._setup_btn.config(text=action)
+        self._setup_hint.config(text=f"{action} to {feature}.")
+        self._setup_row.pack(fill="x", pady=(5, 0))
+        self._resize_to_fit_text(layout_changed=True)
+        return True
 
     def _toggle_pin(self) -> None:
         self._is_pinned = not self._is_pinned
@@ -764,7 +836,8 @@ class MeaningPopupManager:
     def _handle_retry_click(self) -> None:
         if self._is_streaming or not self._current_term or not self._on_retry_request:
             return
-        self._on_retry_request(self._current_term)
+        if not self._prompt_ai_setup("use this feature"):
+            self._on_retry_request(self._current_term)
 
     def _answer_on_card(self) -> str:
         sections = [self._current_answer.strip()]
@@ -828,7 +901,9 @@ class MeaningPopupManager:
         if self._editing_follow_up:
             self._hide_follow_up()
             return
-        if self._is_streaming or not self._current_answer or len(self._follow_ups) >= MAX_FOLLOW_UPS:
+        if self._is_streaming or self._prompt_ai_setup("ask follow-up questions"):
+            return
+        if not self._current_answer or len(self._follow_ups) >= MAX_FOLLOW_UPS:
             return
         self._editing_follow_up = True
         self._follow_up_btn.config(text="Close Question")
@@ -965,7 +1040,7 @@ class MeaningPopupManager:
         return "break"
 
     def _on_focus_out(self, _event: tk.Event) -> None:
-        if self._is_pinned or not self._popup:
+        if self.setup_open or self._is_pinned or not self._popup:
             return
         # Ignore brief focus jitter right after the card opens
         now_ms = int(self.root.tk.call("clock", "milliseconds"))

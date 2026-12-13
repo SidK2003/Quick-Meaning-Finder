@@ -15,6 +15,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Could not prepare the offline dictionary." }
     $DictionaryAssets = Join-Path $PWD 'assets/wordnet'
 
+    & $Python -m scripts.prepare_cpu
+    if ($LASTEXITCODE -ne 0) { throw "Could not prepare the offline CPU server." }
+    $CpuArchive = Join-Path $PWD '.cache/llama-cpu.zip'
+
     $Icon = Join-Path $env:PYINSTALLER_CONFIG_DIR 'QuickMeaningFinder.ico'
     & $Python -c 'import sys; from src.tray import _create_tray_image; _create_tray_image().save(sys.argv[1])' $Icon
     if ($LASTEXITCODE -ne 0) { throw "Could not create the application icon." }
@@ -22,6 +26,7 @@ try {
     & $Python -m PyInstaller --noconfirm --clean --onefile --windowed `
         --name installQMF --icon $Icon --paths . `
         --add-data "$DictionaryAssets;assets/wordnet" `
+        --add-data "$CpuArchive;assets" `
         --hidden-import pystray._win32 `
         --specpath .cache/pyinstaller --workpath .cache/pyinstaller/build `
         --distpath $OutputDirectory scripts/windows_app.py

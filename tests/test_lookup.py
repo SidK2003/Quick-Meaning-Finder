@@ -50,6 +50,7 @@ class LookupTests(unittest.TestCase):
     def setUp(self):
         self.app = QuickMeaningApp.__new__(QuickMeaningApp)
         self.app.config = AppConfig()
+        self.app._ai_action = Mock(return_value=None)
         self.app._model_lock = threading.Lock()
         self.app.client = LlamaClient(self.app.config)
         self.app.client._count_prompt_tokens = Mock(return_value=200)
@@ -74,6 +75,42 @@ class LookupTests(unittest.TestCase):
 
     def budgets(self):
         return [json.loads(req.kwargs["body"])["max_tokens"] for req in self.conn.request.call_args_list]
+
+    def test_disabled_ai_uses_dictionary_then_cache_and_shows_setup_on_miss(self):
+        del self.app._ai_action
+        self.app.config.ai_enabled = False
+        with patch("src.main.lookup_definition", return_value="Dictionary answer"):
+            self.lookup()
+        self.app.popup.post_lookup_result.assert_called_with(1, "Dictionary answer", "Dictionary", source="Dictionary")
+        self.lookup()
+        self.app.popup.post_ai_miss.assert_called_once_with(1)
+        self.app.cache.put(self.term, self.model, "Saved answer")
+        self.lookup()
+        self.assertEqual(self.app.popup.post_lookup_result.call_args.args[1], "Saved answer")
+        self.app.server.use.assert_not_called()
+
+    def test_dictionary_only_hint_is_persisted_once(self):
+        self.app.config.ai_enabled = False
+        with patch("src.main.update_user_config") as save:
+            self.assertIn("Set up AI", self.app._ai_miss_message())
+            self.assertEqual(self.app._ai_miss_message(), "No dictionary entry found.")
+            save.assert_called_once_with({"ai_hint_seen": True})
+
+    def test_missing_file_opens_setup_without_clearing_the_card(self):
+        del self.app._ai_action
+        self.app.config.model_path = Path("missing-model.gguf")
+        self.app._request_ai_setup = Mock()
+        self.assertEqual(self.app._ai_action(), "Locate model")
+        self.app._handle_retry_request(self.term)
+        self.app._request_ai_setup.assert_called_once()
+        self.app.popup.post_switch_request.assert_not_called()
+
+    def test_external_models_with_same_filename_have_separate_caches(self):
+        self.app.config.model_path = Path("one/custom.gguf")
+        self.lookup(stream("First", "stop"))
+        self.app.config.model_path = Path("two/custom.gguf")
+        self.lookup(stream("Second", "stop"))
+        self.assertEqual(self.app.cache.count(), 2)
 
     def test_only_the_completed_retry_is_cached(self):
         self.lookup(stream("Discard me", "length"), stream("Complete", "stop"))
