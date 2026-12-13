@@ -1,6 +1,8 @@
 # Quick Meaning Finder
 
-Quick Meaning Finder is a Windows tray app that explains selected words, phrases, and sentences in a popup.
+**Understand what you read on Windows—without leaving what you're reading.**
+
+Highlight any word, phrase, or dense sentence in PDFs, browsers, or docs to get an instant popup explanation. Free, open-source, and 100% offline.
 
 [**Download for Windows**](https://github.com/SidK2003/Quick-Meaning-Finder/releases/latest/download/installQMF.exe)
 
