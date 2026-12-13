@@ -19,6 +19,7 @@ from scripts.download_llm import MODEL_PRESETS, QWEN_9B
 
 from . import __version__
 from .ai_setup import EngineDependencyError, prepare_ai
+from .app_icon import set_window_icon
 from .autostart import set_autostart
 from .config import (
     APP_ROOT, DEFAULT_INSTALL_FOLDER, MODELS_DIR, REGISTERED_INSTALL_FOLDER,
@@ -82,6 +83,7 @@ def run_first_setup(
 ) -> Path | None:
     """Run the installer or open just its AI page from the running application."""
     window = tk.Tk() if parent is None else tk.Toplevel(parent)
+    set_window_icon(window)
     title = SETUP_TITLE if choose_folder else "Set up AI"
     window.title(title)
     window.resizable(False, False)
@@ -395,7 +397,7 @@ def run_first_setup(
         ttk.Label(content, text=summary, wraplength=text_wrap).grid(sticky="w", pady=(10, 6))
         ttk.Label(
             content,
-            text="After launch, look for the blue magnifying glass icon in your system tray.",
+            text="After launch, look for the magnifying glass icon in your system tray.",
             wraplength=text_wrap,
         ).grid(sticky="w")
         launch_button = ttk.Button(

@@ -1,11 +1,20 @@
 # Changelog
 
-## v1.5.0 (unreleased)
+## v1.5.0
 
 - Install the dictionary on its own or use a local GGUF offline with the bundled CPU engine. Eco-GPU is selected by default on compatible NVIDIA PCs.
 - Set up or disable AI from the tray. Dictionary-only lookups keep the AI buttons available and explain how to enable them.
 - Switch between local models, reconnect moved files, and add new models from the tray. Setup saves downloads in the QMF installation folder.
 - **Add Model** grays out presets already in the models folder. External GGUF files stay in place, and QMF keeps separate cached answers for files with the same name in different folders.
+- The installer, app, setup windows, Saved Terms, and tray now share a gold magnifying-glass icon. The tray icon turns gray when paused and shows a gold dot during Instant Explain.
+
+### Installing offline
+
+Download [installQMF.exe](https://github.com/SidK2003/Quick-Meaning-Finder/releases/download/v1.5.0/installQMF.exe) and transfer it to the offline PC. Choose **Continue without AI** or **Use an existing GGUF model**. If **Use Eco-GPU** appears, clear it to use the bundled CPU engine. You can enable GPU support from the tray once you're online.
+
+### Upgrading from v1.4.1
+
+This update also improves clipboard restoration and uses the full selection for manual lookups. QMF retries cut-off answers when space permits and keeps incomplete replies out of the cache. If you retained a cache from v1.4.5 or earlier, choose **Clear Cache** once to remove older entries. Your saved terms stay available.
 
 ## v1.4.7
 

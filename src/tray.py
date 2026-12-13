@@ -15,12 +15,13 @@ from collections import Counter
 from pathlib import Path
 import threading
 from typing import Callable, Iterator
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 import pystray
 
 from scripts.download_llm import MODEL_PRESETS
 
 from . import __version__
+from .app_icon import load_app_icon
 from .config import MODELS_DIR, is_gguf
 from .windows_theme import prefer_dark_menus
 
@@ -39,27 +40,15 @@ def _format_bytes(size: int) -> str:
 def _create_tray_image(
     paused: bool = False, instant_explain: bool = False
 ) -> Image.Image:
-    """
-    Draw a crisp 64x64 rounded badge icon in memory using Pillow.
-    Blue = active, muted slate = paused, gold badge dot = Instant Explain Mode.
-    No external `.ico` file required.
-    """
-    size = 64
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-
-    bg_color = (82, 82, 91, 255) if paused else (37, 99, 235, 255)
-    draw.rounded_rectangle((4, 4, size - 4, size - 4), radius=14, fill=bg_color)
-
-    # Simple crisp magnifying-glass / "Q" emblem in white
-    ring_box = (16, 14, 44, 42)
-    draw.ellipse(ring_box, outline=(255, 255, 255, 255), width=5)
-    draw.line((39, 37, 50, 48), fill=(255, 255, 255, 255), width=6)
-
-    if instant_explain and not paused:
-        draw.ellipse((44, 8, 56, 20), fill=(251, 191, 36, 255))
-
-    return img
+    """Show the app icon with a visual cue for the current lookup mode."""
+    icon = load_app_icon().resize((64, 64), Image.Resampling.LANCZOS)
+    if paused:
+        muted_icon = ImageOps.grayscale(icon).convert("RGBA")
+        muted_icon.putalpha(icon.getchannel("A"))
+        return muted_icon
+    if instant_explain:
+        ImageDraw.Draw(icon).ellipse((48, 4, 61, 17), fill="#FBBF24", outline="#202326", width=2)
+    return icon
 
 
 class _TrayIcon(pystray.Icon):

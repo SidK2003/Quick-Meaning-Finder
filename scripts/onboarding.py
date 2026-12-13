@@ -162,7 +162,7 @@ def run_onboarding(no_launch: bool = False) -> int:
     # 3. Review saved preferences
     print()
     print("--- Quick Preferences ---")
-    print("  (Tip: After setup, right-click the blue magnifying-glass icon in your")
+    print("  (Tip: After setup, right-click the magnifying-glass icon in your")
     print("   Windows system tray anytime to pause/resume features, switch GPU/CPU,")
     print("   unload VRAM, or edit settings.)")
     print()
@@ -249,7 +249,7 @@ def run_onboarding(no_launch: bool = False) -> int:
         print("[Launch] Starting Quick Meaning Finder in the system tray...")
         _launch_background()
         print()
-        print("All set! Look for the blue magnifying-glass icon in your Windows system tray.")
+        print("All set! Look for the magnifying-glass icon in your Windows system tray.")
         print("Use end.bat anytime to stop the app completely.")
 
     return 0

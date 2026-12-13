@@ -8,6 +8,7 @@ import tkinter as tk
 from tkinter import messagebox
 from typing import Callable
 
+from .app_icon import set_window_icon
 from .saved_terms import SavedTerm, SavedTermsStore, SavedTermsView
 from .ui_style import (
     BG_BUTTON, BG_BUTTON_HOVER, BG_CARD, BG_HEADER, BORDER_COLOR,
@@ -47,6 +48,7 @@ class SavedTermsWindow:
         prefs = store.load_view()
         self.window = window = tk.Toplevel(root, background=BG_CARD)
         window.withdraw()
+        set_window_icon(window)
         window.title("Saved Terms | Quick Meaning Finder")
         window.minsize(460, 320)
         width = min(max(460, prefs.width), window.winfo_screenwidth())

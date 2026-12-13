@@ -19,14 +19,16 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Could not prepare the offline CPU server." }
     $CpuArchive = Join-Path $PWD '.cache/llama-cpu.zip'
 
+    $IconArtwork = Join-Path $PWD 'assets/app_icon1.png'
     $Icon = Join-Path $env:PYINSTALLER_CONFIG_DIR 'QuickMeaningFinder.ico'
-    & $Python -c 'import sys; from src.tray import _create_tray_image; _create_tray_image().save(sys.argv[1])' $Icon
+    & $Python -c 'import sys; from src.app_icon import load_app_icon; load_app_icon().save(sys.argv[1])' $Icon
     if ($LASTEXITCODE -ne 0) { throw "Could not create the application icon." }
 
     & $Python -m PyInstaller --noconfirm --clean --onefile --windowed `
         --name installQMF --icon $Icon --paths . `
         --add-data "$DictionaryAssets;assets/wordnet" `
         --add-data "$CpuArchive;assets" `
+        --add-data "$IconArtwork;assets" `
         --hidden-import pystray._win32 `
         --specpath .cache/pyinstaller --workpath .cache/pyinstaller/build `
         --distpath $OutputDirectory scripts/windows_app.py

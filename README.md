@@ -12,8 +12,6 @@ After setup, lookups work offline. The app checks the whole selection against th
 
 ### Windows installer
 
-These instructions describe the upcoming v1.5.0 installer. The download link above points to the latest published version.
-
 1. Click **Download for Windows** at the top of this page.
 2. Double-click the file. Keep the suggested installation folder or click **Browse** to choose where setup should create a `QMF` subfolder.
 3. Choose how explanations open, whether to start at sign-in, and whether to create a desktop shortcut. Click **Next**.
@@ -23,7 +21,7 @@ These instructions describe the upcoming v1.5.0 installer. The download link abo
    - **Use an existing GGUF model** lets you browse for a chat or instruction-tuned model. QMF reads the file in place and checks that it generates text. Quality varies by model.
    - **Continue without AI** installs the offline dictionary. Choose **Set up AI** from the tray or a lookup popup whenever you're ready.
 
-5. When setup confirms the installation is complete, click **Launch Quick Meaning Finder**. Look for the blue magnifying glass in the Windows system tray and select some text to try it.
+5. When setup confirms the installation is complete, click **Launch Quick Meaning Finder**. Look for the gold magnifying glass in the Windows system tray and select some text to try it.
 
 Setup restores its window when the installation succeeds or fails. If Windows keeps another app in front, the setup button flashes in the taskbar.
 
