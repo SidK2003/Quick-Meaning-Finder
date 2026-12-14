@@ -1,8 +1,17 @@
 # Changelog
 
+## v1.6.0-beta.1
+
+This Windows x64 beta adds GPU support for compatible AMD and Intel devices. Local testing covered an integrated AMD Radeon GPU, an NVIDIA RTX 4070 SUPER and CPU mode. Dedicated Radeon and Intel testing is still needed.
+
+- Choose **AI Processing Mode (CPU/GPU)** to switch between CPU and compatible graphics cards. The installer includes Vulkan and an independent CPU engine. NVIDIA users can download CUDA support.
+- The tray uses clearer labels for text selection, AI setup, model changes, saved explanations and Windows startup. **Setup AI** opens after the window is ready.
+- **Change AI Model** identifies manually added files. **Follow Up** accepts questions and instructions. **Copy Diagnostics** prepares a local troubleshooting report.
+- Launch the installed app with `QMF.exe`. The installer remains `installQMF.exe`.
+
 ## v1.5.0
 
-- Install the dictionary on its own or use a local GGUF offline with the bundled CPU engine. Eco-GPU is selected by default on compatible NVIDIA PCs.
+- Install the dictionary on its own or use a local GGUF offline with the bundled CPU engine. GPU acceleration is selected by default on compatible NVIDIA PCs.
 - Set up or disable AI from the tray. Dictionary-only lookups keep the AI buttons available and explain how to enable them.
 - Switch between local models, reconnect moved files, and add new models from the tray. Setup saves downloads in the QMF installation folder.
 - **Add Model** grays out presets already in the models folder. External GGUF files stay in place, and QMF keeps separate cached answers for files with the same name in different folders.
@@ -10,7 +19,7 @@
 
 ### Installing offline
 
-Download [installQMF.exe](https://github.com/SidK2003/Quick-Meaning-Finder/releases/download/v1.5.0/installQMF.exe) and transfer it to the offline PC. Choose **Continue without AI** or **Use an existing GGUF model**. If **Use Eco-GPU** appears, clear it to use the bundled CPU engine. You can enable GPU support from the tray once you're online.
+Download [installQMF.exe](https://github.com/SidK2003/Quick-Meaning-Finder/releases/download/v1.5.0/installQMF.exe) and transfer it to the offline PC. Choose **Continue without AI** or **Use an existing GGUF model**. If the GPU option appears, clear it to use the bundled CPU engine. You can enable GPU support from the tray once you're online.
 
 ### Upgrading from v1.4.1
 

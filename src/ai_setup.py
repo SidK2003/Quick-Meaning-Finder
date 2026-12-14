@@ -9,26 +9,21 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from typing import Callable
 
-from scripts.download_llm import MODEL_PRESETS, download_llama_server, download_model, extract_zip_flat_into
+from scripts.download_llm import MODEL_PRESETS, download_llama_server, download_model
 
-from .config import AppConfig, IS_FROZEN, PROJECT_ROOT
-from .gpu_check import has_cuda_backend
+from .config import AppConfig, IS_FROZEN
+from .diagnostics import record_failure
+from .gpu_check import BUNDLE, SERVER_NAME, GPU, engine_backend, list_devices, match_gpu, unpack_engine
 from .llm_client import LlamaClient
 from .llm_server import LlamaServerManager
-
-
-CPU_ARCHIVE = PROJECT_ROOT / ("assets" if IS_FROZEN else ".cache") / "llama-cpu.zip"
-SERVER_NAME = "llama-server.exe"
 
 
 class EngineDependencyError(RuntimeError):
     """Windows could not load a required DLL for the local engine."""
 
 
-def check_engine(server_exe: Path, *, gpu: bool = False) -> None:
+def check_engine(server_exe: Path) -> None:
     options = ["--version", "--help"]
-    if gpu:
-        options.append("--list-devices")
     for option in options:
         result = subprocess.run(
             [str(server_exe), option], cwd=server_exe.parent, capture_output=True,
@@ -46,20 +41,18 @@ def check_engine(server_exe: Path, *, gpu: bool = False) -> None:
             required = {"--reasoning", "--reasoning-budget", "--device", "--cache-prompt", "--no-webui"}
             if not required.issubset(output.replace(",", " ").split()):
                 raise RuntimeError("This llama-server version lacks required options.")
-        if option == "--list-devices" and "CUDA0:" not in output:
-            raise RuntimeError("The engine could not access the NVIDIA GPU. Try CPU mode.")
 
 
-def prepare_engine(root: Path, gpu: bool, report: Callable) -> Path:
+def prepare_engine(root: Path, backend: str, report: Callable) -> Path:
     runtime = root / "runtime" / "llama"
-    backend = "cuda" if gpu else "cpu"
-    # Older installations keep their CPU or CUDA build directly in runtime/llama.
+    # Discover installed engines independently of the active mode, including
+    # earlier source installations directly in runtime/llama.
     for folder in (runtime / backend, runtime):
         server = folder / SERVER_NAME
-        if not server.is_file() or (gpu and not has_cuda_backend(server)):
+        if not server.is_file() or engine_backend(server) != backend:
             continue
         try:
-            check_engine(server, gpu=gpu)
+            check_engine(server)
             return server
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
             print(f"Cannot reuse {server}: {error}")
@@ -69,17 +62,17 @@ def prepare_engine(root: Path, gpu: bool, report: Callable) -> Path:
     with TemporaryDirectory(dir=runtime) as folder:
         staging = Path(folder)
         new = staging / "new"
-        if not gpu and CPU_ARCHIVE.is_file():
-            report("Installing the bundled CPU engine")
-            extract_zip_flat_into(CPU_ARCHIVE, new)
-        elif not gpu and IS_FROZEN:
-            raise FileNotFoundError("The installer is missing its CPU engine.")
+        if backend in ("cpu", "vulkan") and BUNDLE.is_file():
+            report("Installing the bundled " + ("CPU" if backend == "cpu" else "GPU") + " engine")
+            unpack_engine(new, backend)
+        elif backend != "cuda" and IS_FROZEN:
+            raise FileNotFoundError("The installer is missing its local engine.")
         else:
-            report(f"Downloading the {backend.upper()} engine")
+            report("Downloading GPU support" if backend != "cpu" else "Downloading CPU support")
             download_llama_server(backend=backend, runtime_dir=new, progress=report)
-        check_engine(new / SERVER_NAME, gpu=gpu)
-        if gpu and not has_cuda_backend(new / SERVER_NAME):
-            raise RuntimeError("The downloaded engine lacks CUDA support.")
+        check_engine(new / SERVER_NAME)
+        if engine_backend(new / SERVER_NAME) != backend:
+            raise RuntimeError("The engine is missing a required library.")
         report("Finishing engine setup")
         previous = staging / "previous"
         if target.exists():
@@ -91,6 +84,18 @@ def prepare_engine(root: Path, gpu: bool, report: Callable) -> Path:
                 previous.rename(target)
             raise
     return target / SERVER_NAME
+
+
+def select_engine(config: AppConfig, root: Path, gpu: GPU | None, report: Callable) -> AppConfig:
+    server = prepare_engine(root, gpu.backend if gpu else "cpu", report)
+    if not gpu:
+        return replace(config, server_exe=server, gpu_layers=0)
+    actual = match_gpu(list_devices(server), gpu.name, gpu.device)
+    if not actual:
+        record_failure(replace(config, server_exe=server, log_path=root / "data" / "ai-setup.log"), "device")
+        raise RuntimeError("This GPU is unavailable. Choose CPU mode to continue.")
+    return replace(config, server_exe=server, gpu_layers=config.gpu_layers or 99,
+                   gpu_name=actual.name, gpu_device=actual.device)
 
 
 def probe_model(config: AppConfig, root: Path, cancelled: Event) -> None:
@@ -111,21 +116,21 @@ def probe_model(config: AppConfig, root: Path, cancelled: Event) -> None:
 
 
 def prepare_ai(
-    config: AppConfig, root: Path, preset: str, local_path: Path, gpu: bool,
-    report: Callable, cancelled: Event, *, relocate: Path | None = None,
+    config: AppConfig, root: Path, preset: str, local_path: Path, gpu: GPU | None,
+    report: Callable, cancelled: Event, *, relocate: Path | None = None, manually_added: bool = False,
 ) -> AppConfig:
     if preset == "skip":
         return replace(config, ai_enabled=False, gpu_layers=0)
     models = root / "models"
     path = local_path if preset == "local" else models / MODEL_PRESETS[preset]["filename"]
-    candidate = replace(config, ai_enabled=True, model_path=path, gpu_layers=99 if gpu else 0)
+    candidate = replace(config, ai_enabled=True, model_path=path)
     if not candidate.has_model():
         if preset == "local":
             raise ValueError("Choose a readable GGUF model file.")
         report("Preparing the model download")
         download_model(preset, force=True, progress=report, models_dir=models)
     report("Checking the AI engine")
-    candidate.server_exe = prepare_engine(root, gpu, report)
+    candidate = select_engine(candidate, root, gpu, report)
     report("Testing the model with a short explanation")
     probe_model(candidate, root, cancelled)
     if cancelled.is_set():
@@ -134,4 +139,8 @@ def prepare_ai(
     if path not in known:
         known.append(path)
     candidate.known_models = tuple(known)
+    manual = [item for item in config.manual_models if item != relocate]
+    if (manually_added or relocate in config.manual_models) and path not in manual:
+        manual.append(path)
+    candidate.manual_models = tuple(manual)
     return candidate

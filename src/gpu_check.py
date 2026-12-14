@@ -1,90 +1,118 @@
-"""
-gpu_check.py — Lightweight NVIDIA GPU & CUDA runtime detection for Windows.
+"""Discover GPUs without loading graphics drivers into the tray process."""
 
-Used at setup time (choosing CUDA vs CPU llama-server build) and at runtime
-(automatically falling back to CPU mode with a clear notice when no compatible
-NVIDIA GPU or CUDA backend is available).
-"""
-
-import ctypes
 from dataclasses import dataclass
 from pathlib import Path
+import re
 import subprocess
-import sys
+from tempfile import TemporaryDirectory
+from zipfile import BadZipFile, ZipFile
+
+from .config import AppConfig, IS_FROZEN, PROJECT_ROOT, RUNTIME_DIR
+
+
+VERSION = "b13171"
+BUNDLE = PROJECT_ROOT / ("assets" if IS_FROZEN else ".cache") / f"llama-{VERSION}.zip"
+SERVER_NAME = "llama-server.exe"
 
 
 @dataclass(frozen=True)
-class GpuCheckResult:
-    """Result of probing the system for a usable NVIDIA CUDA GPU."""
+class GPU:
+    name: str
+    device: str
+    integrated: bool = False
 
-    has_nvidia_gpu: bool
-    gpu_name: str | None
-    source: str
+    @property
+    def backend(self) -> str:
+        return "cuda" if self.device.startswith("CUDA") else "vulkan"
 
 
-def _detect_via_nvcuda() -> GpuCheckResult | None:
-    """Fast (~15 ms) in-process probe using the NVIDIA driver's nvcuda.dll."""
+def engine_backend(server: Path) -> str:
+    for backend in ("cuda", "vulkan"):
+        if server.with_name(f"ggml-{backend}.dll").is_file():
+            return backend
+    return "cpu"
+
+
+def parse_devices(output: str) -> list[GPU]:
+    # Shared memory can exceed a dedicated card's VRAM. Use the driver's UMA
+    # flag from verbose output, never the reported memory size or device order.
+    uma = dict(re.findall(r"ggml_vulkan:\s*(\d+) = .*?\|\s*uma:\s*([01])", output))
+    devices = []
+    for device, name in re.findall(r"^\s*((?:CUDA|Vulkan)\d+): (.+?) \(\d+ MiB,", output, re.M):
+        integrated = device.startswith("Vulkan") and uma.get(device[6:]) != "0"
+        devices.append(GPU(name, device, integrated))
+    return devices
+
+
+def list_devices(server: Path) -> list[GPU]:
+    result = subprocess.run(
+        [str(server), "-v", "--list-devices"], cwd=server.parent, capture_output=True,
+        text=True, errors="replace", timeout=8, creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    return parse_devices(result.stdout + "\n" + result.stderr) if result.returncode == 0 else []
+
+
+def unpack_engine(folder: Path, backend: str) -> None:
+    # A CPU launch must work even if initializing the Vulkan driver crashes.
     try:
-        nvcuda = ctypes.WinDLL("nvcuda.dll")
-    except OSError:
-        return None
+        with ZipFile(BUNDLE) as archive:
+            for name in archive.namelist():
+                if backend == "cpu" and name == "ggml-vulkan.dll":
+                    continue
+                archive.extract(name, folder)
+    except BadZipFile as error:
+        raise OSError("The bundled AI engine is damaged. Reinstall QMF.") from error
 
+
+def vulkan_devices() -> list[GPU]:
+    for server in (RUNTIME_DIR / "vulkan" / SERVER_NAME, RUNTIME_DIR / SERVER_NAME):
+        if server.is_file() and engine_backend(server) == "vulkan":
+            return list_devices(server)
+    if BUNDLE.is_file():
+        # Setup can discover GPUs before the user chooses an installation folder.
+        with TemporaryDirectory() as temp:
+            unpack_engine(Path(temp), "vulkan")
+            return list_devices(Path(temp) / SERVER_NAME)
+    return []
+
+
+def detect_gpus() -> list[GPU]:
     try:
-        if nvcuda.cuInit(0) != 0:
-            return None
-
-        count = ctypes.c_int(0)
-        if nvcuda.cuDeviceGetCount(ctypes.byref(count)) != 0 or count.value <= 0:
-            return None
-
-        device = ctypes.c_int(0)
-        if nvcuda.cuDeviceGet(ctypes.byref(device), 0) != 0:
-            return GpuCheckResult(True, "NVIDIA GPU", "nvcuda")
-
-        name_buf = ctypes.create_string_buffer(256)
-        if nvcuda.cuDeviceGetName(name_buf, len(name_buf), device) == 0:
-            decoded = name_buf.value.decode("utf-8", errors="replace").strip()
-            return GpuCheckResult(True, decoded or "NVIDIA GPU", "nvcuda")
-
-        return GpuCheckResult(True, "NVIDIA GPU", "nvcuda")
-    except Exception:
-        return None
-
-
-def _detect_via_nvidia_smi() -> GpuCheckResult | None:
-    """Fallback probe via nvidia-smi (silent, no console flash)."""
-    creation_flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        devices = vulkan_devices()
+    except (OSError, subprocess.TimeoutExpired):
+        devices = []
+    # CUDA is optional and downloaded only on request. Resolve the actual CUDA
+    # ordinal against llama-server after installation, before starting a model.
     try:
-        proc = subprocess.run(
-            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
-            capture_output=True,
-            text=True,
-            timeout=3.0,
-            creationflags=creation_flags,
+        result = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], capture_output=True,
+            text=True, errors="replace", timeout=3, creationflags=subprocess.CREATE_NO_WINDOW,
         )
-        if proc.returncode == 0:
-            lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
-            if lines:
-                return GpuCheckResult(True, lines[0], "nvidia-smi")
-    except Exception:
-        pass
-    return None
+        names = [n.strip() for n in result.stdout.splitlines() if n.strip()] if not result.returncode else []
+    except (OSError, subprocess.TimeoutExpired):
+        names = []
+    cuda = [GPU(name, f"CUDA{i}") for i, name in enumerate(names)]
+    if not cuda:
+        for folder in (RUNTIME_DIR / "cuda", RUNTIME_DIR):
+            server = folder / SERVER_NAME
+            if server.is_file() and engine_backend(server) == "cuda":
+                try:
+                    cuda = list_devices(server)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+                break
+    cuda_names = {card.name for card in cuda}
+    devices = [gpu for gpu in devices if gpu.name not in cuda_names]
+    return cuda + sorted(devices, key=lambda gpu: gpu.integrated)
 
 
-def detect_nvidia_gpu() -> GpuCheckResult:
-    """Detect whether this Windows machine has a working NVIDIA GPU."""
-    via_dll = _detect_via_nvcuda()
-    if via_dll is not None:
-        return via_dll
-
-    via_smi = _detect_via_nvidia_smi()
-    if via_smi is not None:
-        return via_smi
-
-    return GpuCheckResult(has_nvidia_gpu=False, gpu_name=None, source="none")
+def match_gpu(devices: list[GPU], name: str, device: str) -> GPU | None:
+    # Ordinals may change after a reboot or driver update.
+    matches = [gpu for gpu in devices if gpu.name == name]
+    return next((gpu for gpu in matches if gpu.device == device), matches[0] if matches else None)
 
 
-def has_cuda_backend(server_exe: Path) -> bool:
-    """Return True if the bundled llama-server folder includes CUDA backend DLLs."""
-    server_dir = server_exe.parent
-    return (server_dir / "ggml-cuda.dll").exists()
+def preferred_gpu(config: AppConfig, devices: list[GPU]) -> GPU | None:
+    if config.gpu_name:
+        return match_gpu(devices, config.gpu_name, config.gpu_device)
+    return next((gpu for gpu in devices if not gpu.integrated), None)

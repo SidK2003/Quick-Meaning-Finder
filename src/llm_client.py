@@ -137,7 +137,7 @@ class LlamaClient:
             available = self.config.context_size - prompt_tokens - 1
             if available >= reserve or not turns:
                 if available < 1:
-                    raise RuntimeError("This question exceeds the model's context. Try a shorter question.")
+                    raise RuntimeError("This request exceeds the model's context. Try a shorter request.")
                 yield from self._stream_with_retry(messages, cancel_event, requested, available, on_retry)
                 return
             del turns[:2]

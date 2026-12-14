@@ -2,7 +2,7 @@
 
 import argparse
 import json
-import re
+from hashlib import sha256
 import shutil
 import sys
 import tempfile
@@ -19,11 +19,34 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.config import MODELS_DIR, RUNTIME_DIR  # noqa: E402
-from src.gpu_check import detect_nvidia_gpu  # noqa: E402
+from src.gpu_check import BUNDLE, VERSION, detect_gpus, engine_backend  # noqa: E402
 
-# GitHub API endpoint + rate-limit-free HTML fallback for llama.cpp releases
-LLAMA_RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10"
-LLAMA_RELEASES_HTML = "https://github.com/ggml-org/llama.cpp/releases"
+ENGINE_FILES = {
+    "cpu": ("5d91f747a77f5418ba825ec7f6b7a51c31fdbada720a51ad6ba3c3982525fbef",),
+    "vulkan": ("71436f810fce3195ce5f90603184cc14da31f5401c60d1624ef8c723ff74a0cd",),
+    "cuda": (
+        "eeb76673d161f9711eccc069628d922ed2e21447f9204908a8b51c48bf07207b",
+        "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6",
+    ),
+}
+
+
+def verify_archive(path: Path, digest: str) -> None:
+    checksum = sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            checksum.update(chunk)
+    if checksum.hexdigest() != digest:
+        raise ValueError(f"Unexpected checksum for {path.name}")
+
+
+def engine_archives(backend: str):
+    suffix = "cuda-12.4" if backend == "cuda" else backend
+    for index, digest in enumerate(ENGINE_FILES[backend]):
+        prefix = "cudart-llama" if index else f"llama-{VERSION}"
+        name = f"{prefix}-bin-win-{suffix}-x64.zip"
+        yield name, f"https://github.com/ggml-org/llama.cpp/releases/download/{VERSION}/{name}", digest
+
 
 # Curated GGUF models hosted on Hugging Face.
 QWEN_9B = "qwen3.5-9b-q6-k"
@@ -155,88 +178,6 @@ def download_file(
         raise
 
 
-def select_cuda_release_assets(assets: list[dict]) -> tuple[dict, dict | None]:
-    """Pick the matching Windows x64 CUDA binary zip and cudart DLL zip."""
-    bin_pattern = re.compile(r"^llama-.*-bin-win-cuda-([0-9.]+)-x64\.zip$", re.IGNORECASE)
-    cudart_pattern = re.compile(r"^cudart-llama-bin-win-cuda-([0-9.]+)-x64\.zip$", re.IGNORECASE)
-
-    bin_by_cuda: dict[str, dict] = {}
-    cudart_by_cuda: dict[str, dict] = {}
-
-    for asset in assets:
-        name = asset.get("name", "")
-        if match := bin_pattern.match(name):
-            bin_by_cuda[match.group(1)] = asset
-        elif match := cudart_pattern.match(name):
-            cudart_by_cuda[match.group(1)] = asset
-
-    if not bin_by_cuda:
-        raise RuntimeError(
-            "Could not find any Windows x64 CUDA asset in the llama.cpp release."
-        )
-
-    cuda_versions = sorted(
-        bin_by_cuda.keys(),
-        key=lambda v: [int(p) for p in v.split(".") if p.isdigit()],
-    )
-    preferred_12 = [v for v in cuda_versions if v.startswith("12.")]
-    chosen_cuda = preferred_12[-1] if preferred_12 else cuda_versions[-1]
-
-    return bin_by_cuda[chosen_cuda], cudart_by_cuda.get(chosen_cuda)
-
-
-def select_cpu_release_assets(assets: list[dict]) -> tuple[dict, dict | None]:
-    """Pick the Windows x64 CPU binary zip (much smaller for non-NVIDIA PCs)."""
-    cpu_pattern = re.compile(r"^llama-.*-bin-win-cpu-x64\.zip$", re.IGNORECASE)
-    for asset in assets:
-        name = asset.get("name", "")
-        if cpu_pattern.match(name):
-            return asset, None
-    raise RuntimeError("Could not find any Windows x64 CPU asset in the llama.cpp release.")
-
-
-def _fetch_releases_via_html() -> list[dict]:
-    """Rate-limit-free fallback scraping GitHub release tags + expanded_assets."""
-    releases_html = fetch_text(LLAMA_RELEASES_HTML)
-    tags: list[str] = []
-    for tag in re.findall(r"/ggml-org/llama\.cpp/releases/tag/(b\d+)", releases_html):
-        if tag not in tags:
-            tags.append(tag)
-        if len(tags) >= 6:
-            break
-
-    results: list[dict] = []
-    for tag in tags:
-        expanded_url = f"https://github.com/ggml-org/llama.cpp/releases/expanded_assets/{tag}"
-        expanded_html = fetch_text(expanded_url)
-        hrefs = re.findall(
-            r'href="(/ggml-org/llama\.cpp/releases/download/[^"]+\.zip)"',
-            expanded_html,
-        )
-        assets = [
-            {
-                "name": href.rsplit("/", 1)[-1],
-                "browser_download_url": f"https://github.com{href}",
-            }
-            for href in hrefs
-        ]
-        results.append({"tag_name": tag, "draft": False, "assets": assets})
-    return results
-
-
-def _get_recent_releases() -> list[dict]:
-    """Try GitHub REST API first; fall back to HTML release scraping on 403/rate-limit."""
-    try:
-        return fetch_json(LLAMA_RELEASES_API)
-    except urllib.error.HTTPError as err:
-        if err.code in (403, 429):
-            print("[info] GitHub API rate limit hit; using direct release page fallback...")
-            return _fetch_releases_via_html()
-        raise
-    except Exception:
-        return _fetch_releases_via_html()
-
-
 def extract_zip_flat_into(zip_path: Path, target_dir: Path) -> None:
     """
     Extract files from `zip_path` into `target_dir`.
@@ -261,15 +202,10 @@ def extract_zip_flat_into(zip_path: Path, target_dir: Path) -> None:
 
 
 def resolve_backend(requested: str) -> str:
-    """Resolve 'auto' to 'cuda' if an NVIDIA GPU is detected, otherwise 'cpu'."""
-    if requested in ("cuda", "cpu"):
+    if requested != "auto":
         return requested
-    gpu = detect_nvidia_gpu()
-    if gpu.has_nvidia_gpu:
-        print(f"[gpu-check] Detected NVIDIA GPU: {gpu.gpu_name} -> downloading CUDA build")
-        return "cuda"
-    print("[gpu-check] No compatible NVIDIA GPU found -> downloading lightweight CPU build")
-    return "cpu"
+    devices = detect_gpus()
+    return devices[0].backend if devices and not devices[0].integrated else "cpu"
 
 
 def download_llama_server(
@@ -282,57 +218,19 @@ def download_llama_server(
     """Download and extract llama-server.exe + runtime DLLs into runtime/llama/."""
     chosen_backend = resolve_backend(backend)
     if runtime_dir is None:
-        runtime_dir = RUNTIME_DIR
+        runtime_dir = RUNTIME_DIR / chosen_backend
     server_exe = runtime_dir / "llama-server.exe"
-    has_cuda = (runtime_dir / "ggml-cuda.dll").exists()
-
-    if server_exe.is_file() and not force:
-        if chosen_backend == "cpu" or has_cuda:
-            print(f"[skip] llama-server.exe already present at {server_exe}")
-            return server_exe
-        print("[info] Upgrading existing CPU runtime to CUDA build for detected NVIDIA GPU...")
-
-    print(f"\n=== Step 1/2: Fetching latest llama.cpp Windows ({chosen_backend.upper()}) release ===")
-    releases = _get_recent_releases()
-
-    tag = None
-    bin_asset = None
-    cudart_asset = None
-
-    for release in releases:
-        if release.get("draft"):
-            continue
-        assets = release.get("assets", [])
-        if not assets:
-            continue
-        try:
-            if chosen_backend == "cuda":
-                bin_asset, cudart_asset = select_cuda_release_assets(assets)
-            else:
-                bin_asset, cudart_asset = select_cpu_release_assets(assets)
-            tag = release.get("tag_name", "unknown")
-            break
-        except RuntimeError:
-            continue
-
-    if not bin_asset:
-        raise RuntimeError(
-            f"Could not find any Windows x64 {chosen_backend.upper()} build in recent llama.cpp releases."
-        )
-    print(f"Latest release: {tag}")
-    print(f"Selected binary: {bin_asset['name']}")
-    if cudart_asset:
-        print(f"Selected CUDA runtime DLLs: {cudart_asset['name']}")
+    if server_exe.is_file() and not force and engine_backend(server_exe) == chosen_backend:
+        return server_exe
 
     runtime_dir.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=runtime_dir.parent) as folder:
         staging = Path(folder)
         new_runtime = staging / "llama"
-        assets = (bin_asset, cudart_asset) if cudart_asset else (bin_asset,)
-        for asset in assets:
-            archive = staging / Path(asset["name"]).name
-            download_file(asset["browser_download_url"], archive, progress=progress)
-            print(f"[extract] Extracting {archive.name}")
+        for name, url, digest in engine_archives(chosen_backend):
+            archive = staging / name
+            download_file(url, archive, progress=progress)
+            verify_archive(archive, digest)
             extract_zip_flat_into(archive, new_runtime)
             archive.unlink()
 
@@ -402,9 +300,9 @@ def main() -> int:
     )
     parser.add_argument(
         "--backend",
-        choices=["auto", "cuda", "cpu"],
+        choices=["auto", "cuda", "vulkan", "cpu"],
         default="auto",
-        help="Runtime backend to download (default: auto-detect NVIDIA GPU)",
+        help="Runtime backend to download (default: auto-detect GPU)",
     )
     parser.add_argument(
         "--force",
@@ -425,7 +323,16 @@ def main() -> int:
 
     try:
         if not args.skip_server:
-            download_llama_server(force=args.force, backend=args.backend)
+            if args.backend == "auto" and not BUNDLE.is_file():
+                # A fresh source checkout needs the Vulkan probe to discover Radeon GPUs.
+                from scripts.prepare_engines import prepare_engines
+                prepare_engines()
+            backend = resolve_backend(args.backend)
+            if args.force:
+                download_llama_server(force=True, backend=backend)
+            else:
+                from src.ai_setup import prepare_engine
+                prepare_engine(PROJECT_ROOT, backend, print)
         if not args.skip_model:
             download_model(args.model, force=args.force)
     except urllib.error.HTTPError as err:

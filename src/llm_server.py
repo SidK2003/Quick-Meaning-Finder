@@ -2,16 +2,17 @@
 llm_server.py — Manages the local `llama-server.exe` background process.
 
 Key responsibilities:
-1. Launch `llama-server.exe` invisibly (no console popup) with Eco-GPU flags.
+1. Launch `llama-server.exe` invisibly (no console popup) in the selected processing mode.
 2. Wait until `/health` responds OK before streaming requests.
 3. Automatically shut down `llama-server.exe` after `idle_unload_seconds` of
-   inactivity so your RTX 4070 Super VRAM is freed when you aren't looking up words.
+   inactivity so memory is freed when you aren't looking up words.
 4. Transparently restart `llama-server.exe` on your next lookup.
 """
 
 from contextlib import contextmanager
 import http.client
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -19,6 +20,14 @@ import time
 from typing import Callable, Iterator
 
 from .config import AppConfig
+from .diagnostics import record_failure
+
+
+def gpu_offload_verified(log: str, device: str) -> bool:
+    return bool(
+        re.search(r"offloaded [1-9]\d*/\d+ layers to GPU", log)
+        and re.search(rf"\b{re.escape(device)}\s+model buffer size\s*=\s*[1-9]", log)
+    )
 
 
 class LlamaServerManager:
@@ -36,6 +45,7 @@ class LlamaServerManager:
         self._lock = threading.Lock()
         self._process: subprocess.Popen | None = None
         self._log_file = None
+        self.gpu_verified = False
         self._load_mode_supported = False
         self._checked_server = None
 
@@ -61,7 +71,8 @@ class LlamaServerManager:
 
     def is_running(self) -> bool:
         """Return True if the llama-server process is currently alive."""
-        return self._process is not None and self._process.poll() is None
+        process = self._process
+        return process is not None and process.poll() is None
 
     def is_healthy(self, timeout: float = 1.0) -> bool:
         """Ping llama-server's `/health` endpoint over localhost."""
@@ -107,24 +118,41 @@ class LlamaServerManager:
 
             # Clean up any crashed/stale process handle before starting fresh
             self._terminate_process_locked()
-            self._spawn_process_locked()
+            self.gpu_verified = False
+            try:
+                self._spawn_process_locked()
+            except OSError:
+                record_failure(self.config, "start")
+                self._terminate_process_locked()
+                raise
 
             # Poll `/health` until the model finishes loading into VRAM
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
                 if cancelled is not None and cancelled.is_set():
+                    self._terminate_process_locked()
                     raise InterruptedError("Model loading cancelled.")
                 if not self.is_running():
-                    raise RuntimeError(
-                        f"llama-server exited early (code={self._process.returncode if self._process else '?'}). "
-                        f"Check log: {self.config.log_path}"
-                    )
+                    record_failure(self.config, "exit")
+                    code = self._process.returncode
+                    self._terminate_process_locked()
+                    raise RuntimeError(f"Local AI stopped during startup (code {code}).")
                 if self.is_healthy(timeout=0.8):
+                    if self.config.gpu_layers > 0 and self.config.gpu_device:
+                        with self.config.log_path.open(encoding="utf-8", errors="replace") as stream:
+                            log = stream.read(1024 * 1024)
+                        if not gpu_offload_verified(log, self.config.gpu_device):
+                            record_failure(self.config, "offload")
+                            self._terminate_process_locked()
+                            raise RuntimeError("The GPU could not load the model. Try CPU mode.")
+                        self.gpu_verified = True
                     self._last_used_at = time.monotonic()
                     self._notify_state_change()
                     return
                 time.sleep(0.15)
 
+            record_failure(self.config, "timeout")
+            self._terminate_process_locked()
             raise TimeoutError(
                 f"llama-server did not become healthy within {timeout:.0f}s. "
                 f"Check log: {self.config.log_path}"
@@ -201,7 +229,10 @@ class LlamaServerManager:
             # Zero GPU layers alone still allows CUDA initialization and compute.
             cmd.extend(["--device", "none"])
             env = {**os.environ, "CUDA_VISIBLE_DEVICES": "-1"}
-        elif self.config.gpu_layers > 0 and self._supports_load_mode(creation_flags):
+        elif self.config.gpu_device:
+            # Level 4 includes the offloaded layer count and per-device buffers.
+            cmd.extend(["--device", self.config.gpu_device, "-lv", "4"])
+        if self.config.gpu_layers > 0 and self._supports_load_mode(creation_flags):
             # Avoid keeping GPU-offloaded weights in the mapped working set.
             cmd.extend(["--load-mode", "none"])
 
@@ -263,13 +294,13 @@ class LlamaServerManager:
         """Periodically check if llama-server has been idle longer than the timer."""
         while not self._stop_watchdog.wait(timeout=2.0):
             unload_after = self.config.idle_unload_seconds
-            if unload_after <= 0:
-                continue
-
             unloaded = False
             idle_elapsed = 0.0
             with self._lock:
-                if not self.is_running() or self._active_requests > 0:
+                if self._process is not None and not self.is_running():
+                    record_failure(self.config, "exit")
+                    self._terminate_process_locked()
+                if unload_after <= 0 or self._process is None or self._active_requests > 0:
                     continue
                 idle_elapsed = time.monotonic() - self._last_used_at
                 if idle_elapsed >= unload_after:

@@ -4,8 +4,8 @@ tray.py — Lightweight Windows system tray icon & menu using `pystray` + `Pillo
 Runs detached on its own daemon thread so `tkinter`'s mainloop stays safely on
 the main thread. Gives one-click control over:
 - Pausing/resuming the floating quick-search button
-- Manually unloading the model from RTX 4070 Super VRAM anytime
-- Toggling Eco-GPU vs CPU-only (0 MB VRAM) mode
+- Manually unloading the model from memory anytime
+- Toggling GPU vs CPU-only (0 MB VRAM) mode
 - Opening `data/config.json` (user settings & app exclusions)
 - Clearing the SQLite definition cache
 - Exiting cleanly
@@ -23,6 +23,7 @@ from scripts.download_llm import MODEL_PRESETS
 from . import __version__
 from .app_icon import load_app_icon
 from .config import MODELS_DIR, is_gguf
+from .gpu_check import GPU
 from .windows_theme import prefer_dark_menus
 
 
@@ -69,17 +70,18 @@ class TrayController:
         on_select_float_button: Callable[[], None],
         on_select_instant_explain: Callable[[], None],
         on_select_paused: Callable[[], None],
-        is_gpu_mode: Callable[[], bool],
-        on_toggle_gpu_mode: Callable[[], None],
+        get_gpus: Callable[[], list[GPU]],
+        get_selected_gpu: Callable[[], GPU | None],
+        on_select_mode: Callable[[GPU | None], None],
         get_model_path: Callable[[], Path],
         is_model_loaded: Callable[[], bool],
         on_unload_vram: Callable[[], None],
         get_cache_size: Callable[[], int],
         get_cache_count: Callable[[], int],
         on_clear_cache: Callable[[], None],
+        on_copy_diagnostics: Callable[[], None],
         on_open_settings: Callable[[], None],
         on_exit: Callable[[], None],
-        can_use_gpu: Callable[[], bool] | None = None,
         is_autostart_enabled: Callable[[], bool] | None = None,
         on_toggle_autostart: Callable[[], None] | None = None,
         is_instant_explain_enabled: Callable[[], bool] | None = None,
@@ -87,10 +89,10 @@ class TrayController:
         get_model_switch_status: Callable[[], str | None] | None = None,
         on_open_saved_terms: Callable[[], None] | None = None,
         get_known_models: Callable[[], tuple[Path, ...]] = tuple,
+        get_manual_models: Callable[[], tuple[Path, ...]] = tuple,
         on_add_model: Callable[[], None] | None = None,
         ai_action: Callable[[], str | None] = lambda: None,
         ai_enabled: Callable[[], bool] = lambda: True,
-        has_gpu: Callable[[], bool] = lambda: False,
         on_setup_ai: Callable[[], None] | None = None,
         on_disable_ai: Callable[[], None] | None = None,
     ) -> None:
@@ -98,24 +100,25 @@ class TrayController:
         self._on_select_float_button = on_select_float_button
         self._on_select_instant_explain = on_select_instant_explain
         self._on_select_paused = on_select_paused
-        self._is_gpu_mode = is_gpu_mode
-        self._on_toggle_gpu_mode = on_toggle_gpu_mode
+        self._get_gpus = get_gpus
+        self._get_selected_gpu = get_selected_gpu
+        self._on_select_mode = on_select_mode
         self._get_model_path = get_model_path
         self._is_model_loaded = is_model_loaded
         self._on_unload_vram = on_unload_vram
         self._get_cache_size = get_cache_size
         self._get_cache_count = get_cache_count
         self._on_clear_cache = on_clear_cache
+        self._on_copy_diagnostics = on_copy_diagnostics
         self._on_open_settings = on_open_settings
         self._on_exit = on_exit
         self._get_known_models = get_known_models
+        self._get_manual_models = get_manual_models
         self._on_add_model = on_add_model
         self._ai_action = ai_action
         self._ai_enabled = ai_enabled
-        self._has_gpu = has_gpu
         self._on_setup_ai = on_setup_ai
         self._on_disable_ai = on_disable_ai
-        self._can_use_gpu = can_use_gpu or (lambda: True)
         self._is_autostart_enabled = is_autostart_enabled or (lambda: False)
         self._on_toggle_autostart = on_toggle_autostart
         self._is_instant_explain_enabled = is_instant_explain_enabled or (lambda: False)
@@ -143,13 +146,13 @@ class TrayController:
                 self._configured_model_label, None, enabled=False, visible=lambda _item: self._ai_enabled(),
             ),
             pystray.MenuItem(
-                lambda _item: self._ai_action() or "AI Setup…",
+                lambda _item: "Locate model" if self._ai_action() == "Locate model" else "Setup AI",
                 lambda: self._on_setup_ai(),
                 enabled=lambda _item: self._get_model_switch_status() is None,
                 visible=lambda _item: self._on_setup_ai is not None,
             ),
             pystray.MenuItem(
-                lambda _item: self._get_model_switch_status() or "Switch Model",
+                lambda _item: self._get_model_switch_status() or "Change AI Model",
                 pystray.Menu(self._model_items),
                 enabled=lambda _item: self._on_select_model is not None
                 and self._get_model_switch_status() is None,
@@ -161,43 +164,36 @@ class TrayController:
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(
-                'Show "Explain" Button on Select',
+                'Show Explain Button on Text Selection',
                 self._handle_select_float_button,
                 checked=lambda _item: self._is_auto_float_enabled()
                 and not self._is_instant_explain_enabled(),
                 radio=True,
             ),
             pystray.MenuItem(
-                'Instant Explain Mode (Skips "Explain" Button)',
+                'Explain Automatically on Text Selection',
                 self._handle_select_instant_explain,
                 checked=lambda _item: self._is_auto_float_enabled()
                 and self._is_instant_explain_enabled(),
                 radio=True,
             ),
             pystray.MenuItem(
-                "Only hotkey opens the explain window",
+                "Explain Using Keyboard Shortcut Only",
                 self._handle_select_paused,
                 checked=lambda _item: not self._is_auto_float_enabled(),
                 radio=True,
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(
-                lambda _item: (
-                    "Use Eco-GPU (NVIDIA VRAM)"
-                    if self._can_use_gpu()
-                    else "Enable Eco-GPU…" if self._has_gpu() else "GPU Unavailable (CPU Mode)"
-                ),
-                self._handle_toggle_gpu,
-                checked=lambda _item: self._can_use_gpu() and self._is_gpu_mode(),
+                "AI Processing Mode (CPU/GPU)", pystray.Menu(self._mode_items),
                 visible=lambda _item: self._ai_action() is None,
-                enabled=lambda _item: (self._can_use_gpu() or self._has_gpu())
-                and self._get_model_switch_status() is None,
+                enabled=lambda _item: self._get_model_switch_status() is None,
             ),
             pystray.MenuItem(
                 lambda _item: (
-                    "Unload Model from RAM/VRAM Now"
+                    "Unload Model Now"
                     if self._is_model_loaded()
-                    else "Model Unloaded (0 MB VRAM)"
+                    else "Model Unloaded"
                 ),
                 self._handle_unload_vram,
                 visible=lambda _item: self._ai_action() is None,
@@ -205,7 +201,7 @@ class TrayController:
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(
-                "Saved Terms", self._handle_open_saved_terms,
+                "Saved Words && Explanations", self._handle_open_saved_terms,
                 enabled=lambda _item: self._on_open_saved_terms is not None,
             ),
             pystray.MenuItem(
@@ -214,16 +210,17 @@ class TrayController:
                 enabled=lambda _item: self._get_cache_count() > 0,
             ),
             pystray.MenuItem(
-                "Start on Windows Boot",
+                "Start with Windows",
                 self._handle_toggle_autostart,
                 checked=lambda _item: self._is_autostart_enabled(),
                 enabled=lambda _item: self._on_toggle_autostart is not None,
             ),
             pystray.MenuItem(
-                "Open User Settings (restart after edits)",
+                "Advanced Settings (Restart Required)",
                 self._handle_open_settings,
             ),
             pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Copy Diagnostics", self._on_copy_diagnostics),
             pystray.MenuItem(f"Version {__version__}", None, enabled=False),
             pystray.MenuItem("Exit", self._handle_exit),
         )
@@ -249,6 +246,8 @@ class TrayController:
         presets = {MODELS_DIR / item["filename"]: item["name"] for item in MODEL_PRESETS.values()}
         for path in sorted(paths, key=lambda item: (item.name.casefold(), str(item))):
             label = presets.get(path, path.name)
+            if path in self._get_manual_models():
+                label += " (manually added)"
             if names[path.name.casefold()] > 1:
                 label += f" · {path.parent}"
             if not path.is_file():
@@ -271,7 +270,7 @@ class TrayController:
 
     def _configured_model_label(self, _item) -> str:
         name = self._get_model_path().name.replace("&", "&&")  # Escape Win32 menu mnemonics.
-        return f"Configured model: {name}"
+        return f"AI Model: {name}"
 
     def _on_icon_setup(self, icon: pystray.Icon) -> None:
         """Called by pystray once the Win32 notification icon handle is registered."""
@@ -340,9 +339,23 @@ class TrayController:
         self._on_select_paused()
         self.refresh()
 
-    def _handle_toggle_gpu(self, _icon, _item) -> None:
-        self._on_toggle_gpu_mode()
-        self.refresh()
+    def _mode_items(self) -> Iterator[pystray.MenuItem]:
+        devices = self._get_gpus()
+        names = Counter(gpu.name for gpu in devices)
+        for gpu in devices:
+            label = "GPU - " + gpu.name.replace("&", "&&")
+            if names[gpu.name] > 1:
+                label += f" ({gpu.device})"
+            yield self._mode_choice(gpu, label)
+        yield self._mode_choice(None, "CPU")
+        if not devices:
+            yield pystray.MenuItem("GPU unavailable", None, enabled=False)
+
+    def _mode_choice(self, gpu: GPU | None, label: str) -> pystray.MenuItem:
+        return pystray.MenuItem(
+            label, lambda: self._on_select_mode(gpu),
+            checked=lambda _item: self._get_selected_gpu() == gpu, radio=True,
+        )
 
     def _handle_unload_vram(self, _icon, _item) -> None:
         self._on_unload_vram()

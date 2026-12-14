@@ -7,7 +7,7 @@ Run this file via:
 Phase 3 adds daily-driver polish:
 - Local SQLite definition cache (`data/cache.db`) for < 5 ms repeat lookups
   (without waking llama-server or using VRAM on cache hits!)
-- Windows system tray icon with Pause/Resume, Manual Unload VRAM, CPU vs Eco-GPU
+- Windows system tray icon with Pause/Resume, Manual Unload VRAM, CPU vs GPU
   toggle, Cache Clear, Settings opener, and clean Exit
 - Single-instance lock (`Local\\QuickMeaningFinder_SingleInstance`)
 - Offline dictionary lookup and a Retry with AI button for a fresh explanation
@@ -34,7 +34,7 @@ REQUIRE_IBEAM_CURSOR = (
     True  # Only trigger auto-button when cursor looks like text selection (IDC_IBEAM)
 )
 CACHE_ENABLED = True  # Cache valid answers in data/cache.db for < 5 ms repeat lookups
-GPU_LAYERS = 99  # 99 = Eco-GPU on your RTX 4070 Super, 0 = CPU-only (0 MB VRAM)
+GPU_LAYERS = 99  # 99 = GPU acceleration, 0 = CPU-only (0 MB VRAM)
 CONTEXT_SIZE = 2048  # Small context keeps active VRAM lean (~1.8-2.2 GB)
 MODEL_PATH = "models/Qwen3.5-2B-Q4_K_M.gguf"
 # ==============================================================================
@@ -52,7 +52,7 @@ import threading
 
 from scripts.download_llm import MODEL_PRESETS
 
-from .ai_setup import prepare_ai
+from .ai_setup import prepare_ai, select_engine
 from .autostart import is_autostart_enabled, set_autostart
 from .cache_db import DefinitionCache
 from .capture import (
@@ -73,7 +73,8 @@ from .config import (
     update_user_config,
 )
 from .dictionary import lookup_definition
-from .gpu_check import detect_nvidia_gpu, has_cuda_backend
+from . import diagnostics
+from .gpu_check import GPU, detect_gpus, engine_backend, list_devices, match_gpu, preferred_gpu
 from .hotkey import GlobalHotkeyListener
 from .llm_client import (
     LOOKUP_PROMPT_KEY, FollowUpHistory, LlamaClient, ReplyTruncated, SelectionTooLong, app_status_reply,
@@ -110,21 +111,10 @@ class QuickMeaningApp:
         self._instant_explain_enabled = self.config.instant_explain_mode
         self._mode_before_instant = "float_button"
 
-        # Automatic GPU check with clean fallback to CPU mode if needed
-        self._gpu_status = detect_nvidia_gpu()
-        self._can_use_gpu = self._gpu_status.has_nvidia_gpu and has_cuda_backend(self.config.server_exe)
+        self._gpus = detect_gpus() if self.config.ai_enabled else []
         self._gpu_fallback_notice: str | None = None
-
-        if self.config.ai_enabled and self.config.gpu_layers > 0 and not self._can_use_gpu:
-            self.config.gpu_layers = 0
-            if not self._gpu_status.has_nvidia_gpu:
-                self._gpu_fallback_notice = (
-                    "No compatible NVIDIA GPU found — running in CPU mode"
-                )
-            else:
-                self._gpu_fallback_notice = (
-                    "CUDA backend not found in runtime — running in CPU mode"
-                )
+        if self.config.ai_enabled:
+            self._restore_processing_mode()
 
         self.cache = (
             DefinitionCache(self.config.cache_path, prompt_key=LOOKUP_PROMPT_KEY)
@@ -181,20 +171,21 @@ class QuickMeaningApp:
                 on_select_float_button=lambda: self._set_selection_mode("float_button"),
                 on_select_instant_explain=lambda: self._set_selection_mode("instant"),
                 on_select_paused=lambda: self._set_selection_mode("paused"),
-                is_gpu_mode=lambda: self.config.gpu_layers > 0,
-                on_toggle_gpu_mode=self._toggle_gpu_mode,
+                get_gpus=lambda: self._gpus,
+                get_selected_gpu=self._selected_gpu,
+                on_select_mode=self._switch_mode,
                 get_model_path=lambda: self.config.model_path,
                 get_known_models=lambda: self.config.known_models,
+                get_manual_models=lambda: self.config.manual_models,
                 on_add_model=lambda: self._request_ai_setup(add_model=True),
                 is_model_loaded=self.server.is_running,
                 on_unload_vram=lambda: self.server.unload("tray manual unload"),
                 get_cache_size=lambda: self.cache.size_bytes() if self.cache else 0,
                 get_cache_count=lambda: self.cache.count() if self.cache else 0,
                 on_clear_cache=self._clear_cache,
+                on_copy_diagnostics=self._copy_diagnostics,
                 on_open_settings=self._open_user_settings,
                 on_exit=self.shutdown,
-                can_use_gpu=lambda: self._can_use_gpu,
-                has_gpu=lambda: self._gpu_status.has_nvidia_gpu,
                 ai_action=self._ai_action,
                 ai_enabled=lambda: self.config.ai_enabled,
                 on_setup_ai=self._request_ai_setup,
@@ -240,9 +231,9 @@ class QuickMeaningApp:
         if self._gpu_fallback_notice:
             print(f"  Compute Mode      : CPU-only ({self._gpu_fallback_notice})")
         elif self.config.gpu_layers > 0:
-            gpu_label = self._gpu_status.gpu_name or "NVIDIA GPU"
+            gpu_label = self.config.gpu_name
             print(
-                f"  Compute Mode      : Eco-GPU ({gpu_label}, ngl={self.config.gpu_layers})"
+                f"  Compute Mode      : GPU ({gpu_label}, ngl={self.config.gpu_layers})"
             )
         else:
             print("  Compute Mode      : CPU-only (0 MB VRAM)")
@@ -296,20 +287,20 @@ class QuickMeaningApp:
         if not self.config.ai_enabled:
             return f"Dictionary ready ({self.config.hotkey}). Set up AI anytime from the tray."
         if self._ai_action():
-            return "Dictionary ready. Open AI setup from the tray to restore local AI."
+            return "Dictionary ready. Open Setup AI from the tray to restore local AI."
         if self._gpu_fallback_notice:
             return (
                 f"{self._gpu_fallback_notice}. "
                 f"Ready in system tray ({self.config.hotkey})."
             )
         if self.config.gpu_layers > 0:
-            gpu_label = self._gpu_status.gpu_name or "GPU"
+            gpu_label = self.config.gpu_name
             if self.config.idle_unload_seconds > 0:
                 return (
-                    f"Running on GPU ({gpu_label}) & auto-unloads after "
-                    f"{self.config.idle_unload_seconds}s idle to free VRAM."
+                    f"GPU - {gpu_label}. The model unloads after "
+                    f"{self.config.idle_unload_seconds} seconds of inactivity."
                 )
-            return f"Ready in system tray — running on GPU ({gpu_label})."
+            return f"Ready in system tray — GPU selected ({gpu_label})."
         return f"Ready in system tray — running in CPU mode ({self.config.hotkey})."
 
     def _on_idle_unload(self, idle_elapsed: float) -> None:
@@ -357,7 +348,9 @@ class QuickMeaningApp:
         self.config.auto_float_button = self._auto_float_enabled
         self.config.instant_explain_mode = self._instant_explain_enabled
         if USER_CONFIG_FILE.exists():
-            self._save_settings()
+            with self._model_lock:
+                update_user_config({"auto_float_button": self._auto_float_enabled,
+                                    "instant_explain_mode": self._instant_explain_enabled})
 
     def _toggle_instant_explain(self) -> None:
         enabled = self._auto_float_enabled and self._instant_explain_enabled
@@ -391,7 +384,7 @@ class QuickMeaningApp:
         return message
 
     def _request_ai_setup(
-        self, *, enable_gpu: bool = False, add_model: bool = False, locate: Path | None = None,
+        self, *, enable_gpu: GPU | None = None, add_model: bool = False, locate: Path | None = None,
     ) -> None:
         with self._shutdown_lock:
             if self._is_shutting_down or self._model_switch_status is not None:
@@ -400,7 +393,7 @@ class QuickMeaningApp:
         self._refresh_tray()
         self.popup.post_setup_ai(lambda: self._open_ai_setup(enable_gpu, add_model, locate))
 
-    def _open_ai_setup(self, enable_gpu: bool, add_model: bool, locate: Path | None) -> None:
+    def _open_ai_setup(self, enable_gpu: GPU | None, add_model: bool, locate: Path | None) -> None:
         from .first_run import run_first_setup
 
         try:
@@ -408,7 +401,7 @@ class QuickMeaningApp:
             self.server.unload("AI setup")
             run_first_setup(
                 replace(self.config), parent=self.popup.root, apply_ai=self._apply_ai,
-                enable_gpu=enable_gpu, add_model=add_model, locate=locate,
+                enable_gpu=enable_gpu, add_model=add_model, locate=locate, devices=self._gpus or None,
             )
         finally:
             self._model_switch_status = None
@@ -426,23 +419,67 @@ class QuickMeaningApp:
             self.config.ai_enabled = candidate.ai_enabled
             self.config.model_path = candidate.model_path
             self.config.known_models = candidate.known_models
+            self.config.manual_models = candidate.manual_models
             self.config.server_exe = candidate.server_exe
             self.config.gpu_layers = candidate.gpu_layers
-            self._can_use_gpu = self._gpu_status.has_nvidia_gpu and has_cuda_backend(candidate.server_exe)
+            self.config.gpu_name = candidate.gpu_name
+            self.config.gpu_device = candidate.gpu_device
+            self.server.gpu_verified = False
+            self._gpu_fallback_notice = None
+            if candidate.ai_enabled and (not self._gpus or (candidate.gpu_layers and self._selected_gpu() is None)):
+                self._gpus = detect_gpus()
         self._refresh_tray()
 
     def _disable_ai(self) -> None:
         if self._model_switch_status is None:
             self._apply_ai(replace(self.config, ai_enabled=False, gpu_layers=0))
 
-    def _toggle_gpu_mode(self) -> None:
-        if self._model_switch_status is not None or self._ai_action():
+    def _restore_processing_mode(self) -> None:
+        server = self.config.server_exe
+        if not self.config.gpu_layers:
+            if engine_backend(server) != "cpu":
+                self._use_cpu_fallback()
             return
-        if not self._can_use_gpu:
-            if self._gpu_status.has_nvidia_gpu:
-                self._request_ai_setup(enable_gpu=True)
+
+        gpu = preferred_gpu(self.config, self._gpus)
+        if gpu and server.is_file() and engine_backend(server) == gpu.backend:
+            try:
+                actual = match_gpu(list_devices(server), gpu.name, gpu.device)
+            except (OSError, subprocess.TimeoutExpired):
+                actual = None
+            if actual:
+                self.config.gpu_name, self.config.gpu_device = actual.name, actual.device
+                return
+        diagnostics.record_failure(self.config, "device")
+        self._use_cpu_fallback()
+
+    def _selected_gpu(self) -> GPU | None:
+        return preferred_gpu(self.config, self._gpus) if self.config.gpu_layers else None
+
+    def _use_cpu_fallback(self) -> None:
+        # A temporary failure must not overwrite the user's saved GPU preference.
+        if self.config.gpu_layers:
+            self._gpu_fallback_notice = "GPU unavailable. Using CPU for now"
+        self.config.gpu_layers = 0
+        try:
+            cpu = select_engine(self.config, APP_ROOT, None, print)
+            self.config.server_exe = cpu.server_exe
+        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+            print(f"Could not restore CPU engine: {error}")
+            self.config.server_exe = APP_ROOT / "runtime" / "llama" / "cpu" / "llama-server.exe"
+            self._gpu_fallback_notice = "Open Setup AI to restore the CPU engine"
+
+    def _switch_mode(self, gpu: GPU | None) -> None:
+        if self._ai_action() or self._model_switch_status:
             return
-        self._apply_ai(replace(self.config, gpu_layers=0 if self.config.gpu_layers else 99))
+        if gpu == self._selected_gpu() and not self._gpu_fallback_notice:
+            return
+        if gpu and gpu.backend == "cuda":
+            runtime = APP_ROOT / "runtime" / "llama"
+            if not any((folder / "ggml-cuda.dll").is_file() for folder in (runtime / "cuda", runtime)):
+                self._request_ai_setup(enable_gpu=gpu)
+                return
+        self._start_switch(self.config.model_path, gpu, mode_only=True)
 
     def _toggle_autostart(self) -> None:
         new_state = not is_autostart_enabled()
@@ -462,6 +499,15 @@ class QuickMeaningApp:
             else:
                 self.tray.notify("Windows Auto-Start disabled.")
 
+    def _copy_diagnostics(self) -> None:
+        # Only the Tk thread may write to the clipboard.
+        def copy() -> None:
+            text = diagnostics.report(replace(self.config), self._gpus, self._selected_gpu(),
+                                      self.server.is_running(), self.server.gpu_verified)
+            self.popup.post_copy_diagnostics(text, self.tray.notify)
+
+        threading.Thread(target=copy, daemon=True, name="CopyDiagnostics").start()
+
     def _clear_cache(self) -> None:
         if self.cache is not None:
             removed = self.cache.clear()
@@ -469,47 +515,50 @@ class QuickMeaningApp:
 
     def _open_user_settings(self) -> None:
         if not USER_CONFIG_FILE.exists():
-            self._save_settings()
+            with self._model_lock:
+                save_user_config(self.config)
         os.startfile(str(USER_CONFIG_FILE))
-
-    def _save_settings(self) -> None:
-        with self._model_lock:
-            save_user_config(self.config)
 
     def _switch_model(self, model_path: Path) -> None:
         if not model_path.is_file():
             self._request_ai_setup(locate=model_path)
             return
+        self._start_switch(model_path, self._selected_gpu(), mode_only=False)
+
+    def _start_switch(self, model_path: Path, gpu: GPU | None, *, mode_only: bool) -> None:
         with self._shutdown_lock:
             if self._is_shutting_down or self._model_switch_status is not None:
                 return
-            if model_path == self.config.model_path and not self._ai_action():
+            if not mode_only and model_path == self.config.model_path and not self._ai_action():
                 return
-            self._model_switch_status = f"Preparing {model_path.name}…"
+            self._model_switch_status = "Changing mode…" if mode_only else f"Preparing {model_path.name}…"
         self._refresh_tray()
         threading.Thread(
-            target=self._prepare_model_switch, args=(model_path,), name="ModelSwitch",
+            target=self._prepare_model_switch, args=(model_path, gpu, mode_only), name="ModelSwitch",
         ).start()
 
-    def _prepare_model_switch(self, model_path: Path) -> None:
+    def _prepare_model_switch(self, model_path: Path, gpu: GPU | None, mode_only: bool) -> None:
         def report(_message: str, *_progress: int) -> None:
             if self._switch_cancel.is_set():
                 raise InterruptedError("The app is closing.")
 
         try:
-            self._cancel_active_stream()
-            self.popup.post_close_card(self._request_counter)
-            self.server.unload("model switch")
-            candidate = prepare_ai(
-                self.config, APP_ROOT, "local", model_path, self.config.gpu_layers > 0,
-                report, self._switch_cancel,
-            )
+            if mode_only:
+                candidate = select_engine(self.config, APP_ROOT, gpu, report)
+            else:
+                self._cancel_active_stream()
+                self.popup.post_close_card(self._request_counter)
+                self.server.unload("model switch")
+                candidate = prepare_ai(
+                    self.config, APP_ROOT, "local", model_path, gpu, report, self._switch_cancel,
+                )
             self._apply_ai(candidate)
         except Exception as error:
             if not self._is_shutting_down:
                 print(f"[model] Could not switch to {model_path}: {error}")
                 if self.tray is not None:
-                    self.tray.notify(f"Could not load {model_path.name}. Check the file in AI Setup.")
+                    self.tray.notify("Could not change processing mode. Check Setup AI." if mode_only
+                                     else f"Could not load {model_path.name}. Check the file in Setup AI.")
         finally:
             self._model_switch_status = None
             self._refresh_tray()
@@ -709,9 +758,24 @@ class QuickMeaningApp:
                 with self._model_lock:
                     if cancel_event.is_set() or model_path != self.config.model_path:
                         return
-                    self.server.ensure_running(
-                        status_callback=lambda msg: self.popup.post_status(req_id, msg)
-                    )
+
+                    def start_server() -> None:
+                        self.server.ensure_running(
+                            status_callback=lambda msg: self.popup.post_status(req_id, msg),
+                            cancelled=cancel_event,
+                        )
+
+                    try:
+                        start_server()
+                    except (OSError, RuntimeError, subprocess.TimeoutExpired):
+                        if cancel_event.is_set() or not self.config.gpu_layers:
+                            raise
+                        self.server.unload("GPU startup failed")
+                        self._use_cpu_fallback()
+                        self._refresh_tray()
+                        if self.tray and self.config.tray_notifications:
+                            self.tray.notify(self._gpu_fallback_notice)
+                        start_server()
                 if cancel_event.is_set():
                     return
 

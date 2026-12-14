@@ -3,7 +3,7 @@ onboarding.py — Interactive setup and preferences wizard run inside the termin
 
 Guides the user through:
 1. Brief intro explaining how Quick Meaning Finder works.
-2. Setting up `llama-server` (CUDA or CPU) in `runtime/` and showing the compute mode.
+2. Setting up `llama-server` (GPU or CPU) in `runtime/` and showing the compute mode.
 3. Choosing a local model and downloading it to `models/` if needed.
 4. Saved preferences (Windows Auto-Start, Auto Floating Button, Instant Explain Mode) +
    letting the user know settings can be toggled anytime from the tray icon.
@@ -23,12 +23,14 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from scripts.download_llm import MODEL_PRESETS, SETUP_MODEL_PRESETS, download_llama_server, download_model  # noqa: E402
+from scripts.download_llm import MODEL_PRESETS, SETUP_MODEL_PRESETS, download_model  # noqa: E402
 from scripts.prepare_dictionary import prepare_dictionary  # noqa: E402
 from scripts.stop_app import main as stop_running_app  # noqa: E402
 from src.autostart import is_autostart_enabled, set_autostart  # noqa: E402
-from src.config import DATA_DIR, MODELS_DIR, USER_CONFIG_FILE, load_config, save_user_config, update_user_config  # noqa: E402
-from src.gpu_check import detect_nvidia_gpu, has_cuda_backend  # noqa: E402
+from src.config import DATA_DIR, MODELS_DIR, USER_CONFIG_FILE, ai_preferences, load_config, save_user_config, update_user_config  # noqa: E402
+from scripts.prepare_engines import prepare_engines  # noqa: E402
+from src.ai_setup import select_engine  # noqa: E402
+from src.gpu_check import BUNDLE, detect_gpus, preferred_gpu  # noqa: E402
 
 
 ONBOARDED_MARKER = DATA_DIR / ".onboarded"
@@ -126,23 +128,21 @@ def run_onboarding(no_launch: bool = False) -> int:
     prepare_dictionary()
 
     # 1. Set up the runtime and show the compute mode.
-    if not cfg.server_exe.is_file():
-        download_llama_server(backend="auto")
-        if not cfg.server_exe.is_file():
-            raise FileNotFoundError(f"Check the configured server path: {cfg.server_exe}")
-
-    gpu = detect_nvidia_gpu()
-    cuda_ready = has_cuda_backend(cfg.server_exe)
-
+    if not BUNDLE.is_file():
+        prepare_engines()
+    devices = detect_gpus()
+    gpu = preferred_gpu(cfg, devices) if cfg.gpu_layers else None
     print()
     print("--- Hardware Check ---")
-    if gpu.has_nvidia_gpu and cuda_ready:
-        print(f"  [GPU] Compatible NVIDIA GPU found: {gpu.gpu_name}")
-        print(f"  Compute mode: {'Eco-GPU' if cfg.gpu_layers > 0 else 'CPU'}")
-    else:
-        print("  [CPU] Your selected model will run on the CPU because GPU acceleration is unavailable.")
-        if not USER_CONFIG_FILE.exists():
-            cfg.gpu_layers = 0
+    try:
+        cfg = select_engine(cfg, PROJECT_ROOT, gpu, print)
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+        if not gpu:
+            raise
+        print(f"GPU setup failed ({error}). Trying the CPU.")
+        gpu = None
+        cfg = select_engine(cfg, PROJECT_ROOT, None, print)
+    print(f"  Processing mode: GPU - {gpu.name}" if gpu else "  Processing mode: CPU")
 
     # 2. Select and validate the model before saving the new path.
     print()
@@ -215,11 +215,10 @@ def run_onboarding(no_launch: bool = False) -> int:
     # Persist config + onboarding marker strictly inside data/
     if USER_CONFIG_FILE.exists():
         changes = {
+            **ai_preferences(cfg),
             "auto_float_button": enable_float,
             "instant_explain_mode": enable_instant,
         }
-        if cfg.model_path != previous_model:
-            changes["model_path"] = cfg.model_path.relative_to(PROJECT_ROOT).as_posix()
         update_user_config(changes)
     else:
         save_user_config(cfg)
@@ -229,8 +228,8 @@ def run_onboarding(no_launch: bool = False) -> int:
             {
                 "version": 1,
                 "completed_at": datetime.now(timezone.utc).isoformat(),
-                "gpu_detected": gpu.has_nvidia_gpu,
-                "gpu_name": gpu.gpu_name,
+                "gpu_detected": bool(devices),
+                "gpu_name": gpu.name if gpu else None,
                 "autostart": enable_autostart,
             },
             indent=2,

@@ -49,7 +49,11 @@ def main() -> int:
         if not lock.acquire_after_shutdown():
             print("[error] The app still holds its lock. Try Exit from the tray.", file=sys.stderr)
             return 1
-        stop_bundled_server(AppConfig().server_exe)
+        server = AppConfig().server_exe
+        for folder in ("", "cpu", "cuda", "vulkan"):
+            path = server.parent / folder / server.name
+            if path.is_file():
+                stop_bundled_server(path)
         print("[ok] Quick Meaning Finder is stopped.")
         return 0
     except (OSError, subprocess.CalledProcessError) as err:

@@ -25,7 +25,7 @@ from .config import (
     APP_ROOT, DEFAULT_INSTALL_FOLDER, MODELS_DIR, REGISTERED_INSTALL_FOLDER,
     AppConfig, is_gguf, save_user_config,
 )
-from .gpu_check import detect_nvidia_gpu
+from .gpu_check import GPU, detect_gpus, preferred_gpu
 from .install_location import (
     EXECUTABLE_NAME, UNINSTALLER_NAME, create_desktop_shortcut, install_executable, remember_install_folder,
 )
@@ -78,11 +78,12 @@ def _present_setup_result(window: tk.Tk) -> None:
 
 def run_first_setup(
     config: AppConfig, *, choose_folder: bool = False, parent: tk.Tk | None = None,
-    apply_ai: Callable[[AppConfig], None] | None = None, enable_gpu: bool = False,
-    add_model: bool = False, locate: Path | None = None,
+    apply_ai: Callable[[AppConfig], None] | None = None, enable_gpu: GPU | None = None,
+    add_model: bool = False, locate: Path | None = None, devices: list[GPU] | None = None,
 ) -> Path | None:
     """Run the installer or open just its AI page from the running application."""
     window = tk.Tk() if parent is None else tk.Toplevel(parent)
+    window.withdraw()  # Keep the unfinished window hidden during device discovery and layout.
     set_window_icon(window)
     title = SETUP_TITLE if choose_folder else "Set up AI"
     window.title(title)
@@ -212,7 +213,7 @@ def run_first_setup(
         if locate is None and config.ai_enabled and not config.has_model():
             locate = config.model_path
 
-    use_local = locate is not None or enable_gpu or selected is None
+    use_local = locate is not None or enable_gpu is not None or selected is None
     method = tk.StringVar(window, "local" if use_local else "download")
     model = tk.StringVar(window, "" if all_installed else selected or RECOMMENDED_MODEL)
     current_file = locate or config.model_path
@@ -221,17 +222,21 @@ def run_first_setup(
     status = tk.StringVar(window)
     missing_message = tk.StringVar(window)
 
+    picked_file = False
+
     def browse_model() -> None:
+        nonlocal picked_file
         path = filedialog.askopenfilename(
             parent=window, title="Choose a local AI model", filetypes=[("GGUF models", "*.gguf")],
         )
         if path:
             if add_model and Path(path).resolve().parent == MODELS_DIR.resolve() and is_gguf(Path(path)):
                 local_file.set("")
-                status.set("This model is already in QMF. Select it from Switch Model.")
+                status.set("This model is already in QMF. Select it from Change AI Model.")
                 return
             status.set("")
             missing_message.set("")
+            picked_file = True
             local_file.set(path)
             location.xview_moveto(1)
 
@@ -299,20 +304,27 @@ def run_first_setup(
 
     acceleration = ttk.Frame(ai_page)
     acceleration.grid(sticky="ew", pady=(0, 8))
-    gpu = detect_nvidia_gpu()
-    use_gpu = tk.BooleanVar(window, gpu.has_nvidia_gpu)
+    if devices is None:
+        devices = detect_gpus()
+    preferred = preferred_gpu(config, devices)
+    gpu = enable_gpu or preferred or next(iter(devices), None)
+    checked = bool(enable_gpu or (preferred and (config.gpu_layers or not config.ai_enabled)))
+    use_gpu = tk.BooleanVar(window, checked)
     ttk.Label(
         acceleration, text="All model and engine downloads stay in your QMF installation folder.",
         style="SetupHint.TLabel", wraplength=text_wrap,
     ).grid(sticky="w", pady=(0, 5))
-    if gpu.has_nvidia_gpu:
+    if gpu:
         checkbox = ttk.Checkbutton(
-            acceleration, text=f"Use Eco-GPU · {gpu.gpu_name}", variable=use_gpu,
+            acceleration, text=f"Use GPU acceleration - {gpu.name}", variable=use_gpu,
         )
         checkbox.grid(sticky="w")
         controls.append(checkbox)
+        hint = "Uses your graphics card for AI responses. Leave unchecked to use the CPU."
+        if gpu.backend == "cuda":
+            hint = "GPU support may require a download. " + hint
         ttk.Label(
-            acceleration, text="GPU support may require a download. Leave unchecked to use the CPU.",
+            acceleration, text=hint,
             style="SetupHint.TLabel", wraplength=text_wrap,
         ).grid(sticky="w")
     update_method()
@@ -357,8 +369,9 @@ def run_first_setup(
                 candidate.auto_float_button = selection_mode != "hotkey"
                 candidate.instant_explain_mode = selection_mode == "instant"
             candidate = prepare_ai(
-                candidate, root, preset, path, gpu_enabled, report, cancelled,
+                candidate, root, preset, path, gpu if gpu_enabled else None, report, cancelled,
                 relocate=locate if preset == "local" else None,
+                manually_added=picked_file and preset == "local",
             )
             if choose_folder:
                 report("Installing Quick Meaning Finder")
@@ -380,6 +393,8 @@ def run_first_setup(
             status.set("Download failed. Check your connection or choose a local GGUF with CPU mode.")
         else:
             status.set(f"Setup couldn’t finish. {error}")
+        if use_gpu.get():
+            status.set(status.get() + " Clear Use GPU acceleration to try the CPU.")
         if isinstance(error, EngineDependencyError):
             runtime_link.grid(row=progress_row + 2, column=0, sticky="e")
         for control in controls:
@@ -537,6 +552,8 @@ def run_first_setup(
         content, text="Open Microsoft’s runtime downloads", command=lambda: webbrowser.open(VISUAL_CPP_DOWNLOADS)
     )
     window.protocol("WM_DELETE_WINDOW", close)
+    window.update_idletasks()
+    window.deiconify()
     if parent is None:
         window.mainloop()
     else:

@@ -15,9 +15,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Could not prepare the offline dictionary." }
     $DictionaryAssets = Join-Path $PWD 'assets/wordnet'
 
-    & $Python -m scripts.prepare_cpu
-    if ($LASTEXITCODE -ne 0) { throw "Could not prepare the offline CPU server." }
-    $CpuArchive = Join-Path $PWD '.cache/llama-cpu.zip'
+    & $Python -m scripts.prepare_engines
+    if ($LASTEXITCODE -ne 0) { throw "Could not prepare the offline CPU and Vulkan engines." }
+    $Engines = & $Python -c 'from scripts.prepare_engines import BUNDLE; print(BUNDLE)'
 
     $IconArtwork = Join-Path $PWD 'assets/app_icon1.png'
     $Icon = Join-Path $env:PYINSTALLER_CONFIG_DIR 'QuickMeaningFinder.ico'
@@ -27,7 +27,7 @@ try {
     & $Python -m PyInstaller --noconfirm --clean --onefile --windowed `
         --name installQMF --icon $Icon --paths . `
         --add-data "$DictionaryAssets;assets/wordnet" `
-        --add-data "$CpuArchive;assets" `
+        --add-data "$Engines;assets" `
         --add-data "$IconArtwork;assets" `
         --hidden-import pystray._win32 `
         --specpath .cache/pyinstaller --workpath .cache/pyinstaller/build `

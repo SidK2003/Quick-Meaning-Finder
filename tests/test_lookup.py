@@ -105,6 +105,18 @@ class LookupTests(unittest.TestCase):
         self.app._request_ai_setup.assert_called_once()
         self.app.popup.post_switch_request.assert_not_called()
 
+    def test_gpu_startup_failure_retries_once_on_cpu_without_changing_saved_preference(self):
+        self.app.tray = Mock()
+        self.app.server.ensure_running.side_effect = [RuntimeError("Could not load GPU"), None]
+        cpu = AppConfig(server_exe=Path("cpu/llama-server.exe"), gpu_layers=0)
+        with patch("src.main.select_engine", return_value=cpu), patch("src.main.update_user_config") as save:
+            self.lookup(stream("CPU result", "stop"), retry_with_ai=True)
+            self.assertEqual(self.app.server.ensure_running.call_count, 2)
+            self.assertEqual(self.app.config.gpu_layers, 0)
+            self.assertEqual(self.app.config.server_exe, cpu.server_exe)
+            self.app.popup.post_done.assert_called_once()
+            save.assert_not_called()
+
     def test_external_models_with_same_filename_have_separate_caches(self):
         self.app.config.model_path = Path("one/custom.gguf")
         self.lookup(stream("First", "stop"))

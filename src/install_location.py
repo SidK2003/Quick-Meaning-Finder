@@ -9,7 +9,7 @@ import tempfile
 import winreg
 
 
-EXECUTABLE_NAME = "QuickMeaningFinder.exe"
+EXECUTABLE_NAME = "QMF.exe"
 UNINSTALLER_NAME = "Uninstall.exe"
 INSTALL_KEY = r"Software\QuickMeaningFinder"
 INSTALL_VALUE = "InstallFolder"

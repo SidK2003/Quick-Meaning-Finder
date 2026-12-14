@@ -61,7 +61,9 @@ class AppConfig:
     host: str = "127.0.0.1"
     port: int = 8765
 
-    # 99 = Eco-GPU (RTX 4070 Super), 0 = CPU-only (0 MB VRAM)
+    # A zero layer count selects the independent CPU engine.
+    gpu_name: str = ""
+    gpu_device: str = ""
     gpu_layers: int = 99
     context_size: int = 2048
     idle_unload_seconds: int = 150
@@ -75,6 +77,7 @@ class AppConfig:
     tray_notifications: bool = True
 
     known_models: tuple[Path, ...] = ()
+    manual_models: tuple[Path, ...] = ()
     ai_enabled: bool = True
     ai_hint_seen: bool = False
     enable_thinking: bool = False
@@ -156,6 +159,14 @@ def load_config(defaults: dict | None = None, *, prepare_environment: bool = Tru
 
     if "server_exe" in merged_data:
         cfg.server_exe = _resolve_app_path(str(merged_data["server_exe"]))
+    elif not IS_FROZEN and not cfg.server_exe.is_file():
+        # The standalone download script also installs engines side by side.
+        for backend in ("cuda", "vulkan", "cpu"):
+            server = RUNTIME_DIR / backend / "llama-server.exe"
+            if server.is_file():
+                cfg.server_exe = server
+                cfg.gpu_layers = 0 if backend == "cpu" else cfg.gpu_layers
+                break
     if "model_path" in merged_data:
         cfg.model_path = _resolve_app_path(str(merged_data["model_path"]))
     if "host" in merged_data:
@@ -164,6 +175,8 @@ def load_config(defaults: dict | None = None, *, prepare_environment: bool = Tru
         cfg.port = int(merged_data["port"])
     if "gpu_layers" in merged_data:
         cfg.gpu_layers = int(merged_data["gpu_layers"])
+    cfg.gpu_name = str(merged_data.get("gpu_name", ""))
+    cfg.gpu_device = str(merged_data.get("gpu_device", ""))
     if "context_size" in merged_data:
         cfg.context_size = int(merged_data["context_size"])
     if "idle_unload_seconds" in merged_data:
@@ -186,6 +199,7 @@ def load_config(defaults: dict | None = None, *, prepare_environment: bool = Tru
         cfg.ai_enabled = bool(merged_data["ai_enabled"])
     if "known_models" in merged_data:
         cfg.known_models = tuple(_resolve_app_path(path) for path in merged_data["known_models"])
+    cfg.manual_models = tuple(_resolve_app_path(path) for path in merged_data.get("manual_models", []))
     # Retain the active model when upgrading or switching after a manual config edit.
     if "model_path" in merged_data and (cfg.ai_enabled or cfg.model_path.parent != MODELS_DIR):
         if cfg.model_path not in cfg.known_models:
@@ -213,7 +227,10 @@ def ai_preferences(cfg: AppConfig, root: Path = APP_ROOT) -> dict:
     return {
         "ai_enabled": cfg.ai_enabled,
         "known_models": [_to_portable_path(path, root) for path in cfg.known_models],
+        "manual_models": [_to_portable_path(path, root) for path in cfg.manual_models],
         "gpu_layers": cfg.gpu_layers,
+        "gpu_name": cfg.gpu_name,
+        "gpu_device": cfg.gpu_device,
         "model_path": _to_portable_path(cfg.model_path, root),
         "server_exe": _to_portable_path(cfg.server_exe, root),
     }

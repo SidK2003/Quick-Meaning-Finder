@@ -281,6 +281,9 @@ class MeaningPopupManager:
     def post_ai_miss(self, request_id: int) -> None:
         self._ui_queue.put(("ai_miss", request_id))
 
+    def post_copy_diagnostics(self, text: str, notify: Callable[[str], None]) -> None:
+        self._ui_queue.put(("copy_diagnostics", text, notify))
+
     def post_setup_ai(self, open_setup: Callable[[], None]) -> None:
         self._ui_queue.put(("setup_ai", open_setup))
 
@@ -351,6 +354,15 @@ class MeaningPopupManager:
                                 child.destroy()
                     self.root.quit()
                     return
+
+                elif kind == "copy_diagnostics":
+                    _, text, notify = event
+                    try:
+                        self.root.clipboard_clear()
+                        self.root.clipboard_append(text)
+                        notify("Diagnostics copied. You can paste them into a bug report.")
+                    except tk.TclError:
+                        notify("Could not copy diagnostics. Try again.")
 
                 elif kind == "setup_ai":
                     # Continue servicing shutdown and tray events during wait_window.
@@ -596,18 +608,31 @@ class MeaningPopupManager:
 
         self._follow_up_frame = tk.Frame(card, bg=BG_CARD)
         self._follow_up_frame.columnconfigure(0, weight=1)
-        tk.Label(self._follow_up_frame, text="Follow-up question", bg=BG_CARD, fg=TEXT_MUTED,
-                 font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w", pady=(0, 4))
+        self._request_text = tk.StringVar(win)
         self._follow_up_entry = tk.Entry(
-            self._follow_up_frame, bg=BG_BUTTON, fg=TEXT_PRIMARY, insertbackground=TEXT_PRIMARY,
+            self._follow_up_frame, textvariable=self._request_text,
+            bg=BG_BUTTON, fg=TEXT_PRIMARY, insertbackground=TEXT_PRIMARY,
             readonlybackground=BG_BUTTON, relief="flat", highlightthickness=1, highlightbackground=BORDER_COLOR,
             highlightcolor=TEXT_MUTED, font=("Segoe UI", 10),
         )
-        self._follow_up_entry.grid(row=1, column=0, sticky="ew", ipady=4)
+        self._follow_up_entry.grid(row=0, column=0, sticky="ew", ipady=4)
+        # An overlay keeps the hint out of the entry value, including on paste and submit.
+        hint = tk.Label(self._follow_up_entry, text="Ask a question or give an instruction…",
+                        anchor="w", bg=BG_BUTTON, fg=TEXT_MUTED, font=("Segoe UI", 9), cursor="xterm")
+        hint.bind("<Button-1>", lambda _event: self._follow_up_entry.focus_set())
+
+        def show_hint(*_args) -> None:
+            if self._request_text.get():
+                hint.place_forget()
+            else:
+                hint.place(x=5, rely=0.5, anchor="w", relwidth=1, width=-8)
+
+        self._request_text.trace_add("write", show_hint)
+        show_hint()
         self._follow_up_entry.bind("<Return>", self._submit_follow_up)
         self._follow_up_entry.bind("<Control-BackSpace>", self._delete_previous_follow_up_word)
-        self._ask_btn = _action_button(self._follow_up_frame, "Ask", self._submit_follow_up)
-        self._ask_btn.grid(row=1, column=1, padx=(6, 0), sticky="ns")
+        self._ask_btn = _action_button(self._follow_up_frame, "Send", self._submit_follow_up)
+        self._ask_btn.grid(row=0, column=1, padx=(6, 0), sticky="ns")
 
         self._actions_frame = tk.Frame(card, bg=BG_CARD)
         self._actions_frame.pack(side="bottom", fill="x", padx=10, pady=(0, 6))
@@ -628,7 +653,7 @@ class MeaningPopupManager:
         ai_row.pack(fill="x")
         self._retry_btn = _action_button(ai_row, "Retry with AI", self._handle_retry_click)
         self._retry_btn.pack(side="left")
-        self._follow_up_btn = _action_button(ai_row, "Ask a Follow-Up", self._toggle_follow_up)
+        self._follow_up_btn = _action_button(ai_row, "Follow Up", self._toggle_follow_up)
         self._follow_up_btn.pack(side="left", padx=5)
 
         self._status_label = tk.Label(
@@ -773,7 +798,7 @@ class MeaningPopupManager:
             self._text_box.config(state="disabled")
             self._resize_to_fit_text()
             self._text_box.see("end")
-            self._set_status("Try asking again")
+            self._set_status("Try again")
         else:
             self._current_answer = ""
             self._answer_source = None
@@ -901,12 +926,12 @@ class MeaningPopupManager:
         if self._editing_follow_up:
             self._hide_follow_up()
             return
-        if self._is_streaming or self._prompt_ai_setup("ask follow-up questions"):
+        if self._is_streaming or self._prompt_ai_setup("send follow-up requests"):
             return
         if not self._current_answer or len(self._follow_ups) >= MAX_FOLLOW_UPS:
             return
         self._editing_follow_up = True
-        self._follow_up_btn.config(text="Close Question")
+        self._follow_up_btn.config(text="Close")
         self._follow_up_frame.pack(side="bottom", fill="x", padx=10, pady=(0, 8), after=self._actions_frame)
         self._follow_up_entry.focus_set()
         self._resize_to_fit_text(layout_changed=True)
@@ -916,7 +941,7 @@ class MeaningPopupManager:
         if self._follow_up_frame is not None:
             self._follow_up_frame.pack_forget()
         if self._follow_up_btn is not None:
-            self._follow_up_btn.config(text="Ask a Follow-Up")
+            self._follow_up_btn.config(text="Follow Up")
         if self._popup is not None:
             self._popup.focus_set()
             self._resize_to_fit_text()
@@ -953,7 +978,7 @@ class MeaningPopupManager:
             return "break"
         question = self._follow_up_entry.get().strip()
         if not question or len(question) > MAX_QUESTION_CHARS:
-            self._set_status("Enter a question" if not question else "400 characters max")
+            self._set_status("Enter a request" if not question else "400 characters max")
             return "break"
         request_id = self._on_follow_up(
             self._current_request_id, self._current_term, self._current_answer, question, tuple(self._follow_ups),
@@ -964,7 +989,7 @@ class MeaningPopupManager:
         self._current_request_id = request_id
         self._pending_question = question
         self._set_streaming(True)
-        self._set_status("Asking local AI...")
+        self._set_status("Working...")
         self._begin_follow_up_reply()
         self._follow_up_entry.focus_set()
         return "break"
