@@ -2,13 +2,13 @@
 
 **Understand what you read on Windows—without leaving what you're reading.**
 
-Highlight any word, phrase, or dense sentence in PDFs, browsers, or docs to get an instant popup explanation. Free, open-source, and 100% offline.
+Highlight a word, phrase or passage in a PDF, browser or document. Get a plain-language explanation, ask a follow-up or pin it while you keep reading. Lookups run locally on Windows.
 
-[**Download the Windows beta**](https://github.com/SidK2003/Quick-Meaning-Finder/releases/tag/v1.6.0-beta.1) · [Stable release](https://github.com/SidK2003/Quick-Meaning-Finder/releases/latest)
+[**Download for Windows**](https://github.com/SidK2003/Quick-Meaning-Finder/releases/latest/download/installQMF.exe) · [Stable release notes](https://github.com/SidK2003/Quick-Meaning-Finder/releases/latest) · [Update QMF](#updating-qmf)
 
 ![Quick Meaning Finder demo](assets/workingdemo.gif)
 
-After setup, lookups work offline. The app checks the whole selection against the built-in English dictionary, then checks for a saved AI answer from the configured model. It loads the local model only when it needs a fresh AI answer. The model unloads after 150 seconds of inactivity by default.
+After setup, lookups work offline. For English explanations, the app checks the whole selection against the built-in English dictionary, then checks for a saved AI answer from the configured model. It loads the local model only when it needs a fresh AI answer. The model unloads after 240 seconds of inactivity by default.
 
 ## Setup
 
@@ -17,7 +17,7 @@ After setup, lookups work offline. The app checks the whole selection against th
 1. Click **Download for Windows** at the top of this page.
 2. Double-click the file. Keep the suggested installation folder or click **Browse** to choose where setup should create a `QMF` subfolder.
 3. Choose how explanations open, whether to start at sign-in, and whether to create a desktop shortcut. Click **Next**.
-4. Choose how to set up AI. **Use GPU acceleration** defaults to a compatible dedicated graphics card. Leave it unchecked to use the CPU. CPU and Vulkan support are included. NVIDIA acceleration may require a download. QMF saves all model and engine downloads in its installation folder.
+4. Choose how to set up AI. **Use GPU acceleration** defaults to a compatible dedicated graphics card. Leave it unchecked to use the CPU. CPU support and Vulkan for compatible AMD and Intel GPUs are included. NVIDIA acceleration uses CUDA and may require a download. QMF saves all model and engine downloads in its installation folder.
 
    - **Download a recommended model** offers Qwen3.5 4B (2.74 GB), 2B (1.28 GB), or 9B Q6_K (7.46 GB, requires more resources).
    - **Use an existing GGUF model** lets you browse for a chat or instruction-tuned model. QMF reads the file in place and checks that it generates text. Quality varies by model.
@@ -31,7 +31,13 @@ The executable supports 64-bit Windows 10 and 11 and bundles the Python runtime 
 
 If setup reports a missing Windows library, use the link in the setup window to install Microsoft Visual C++ Redistributable (x64), then retry.
 
-To update, exit QMF, uninstall the previous version, then run the new installer. Uninstalling removes downloaded presets and settings.
+### Updating QMF
+
+**No uninstall is needed.** To upgrade a registered installation from 1.5.0 or the 1.6 beta, save any open explanations and run the new installer. Confirm the update to close and restart QMF in place. It keeps your models, Saved Terms, compatible cache entries and preferences. If you upgraded from 1.5.0, the launcher keeps its original name, QuickMeaningFinder.exe, so shortcuts still work.
+
+In 1.6.5 and later, **Check for Updates** in the tray checks GitHub for a newer stable release when you click it. Choose whether to open the release page. Download and run the installer yourself. QMF does not check in the background.
+
+### Uninstalling QMF
 
 To uninstall, double-click **Uninstall.exe** in the installation folder and confirm. QMF removes its downloaded presets, engine, settings, and cache. Saved Terms and GGUF files selected outside the installation folder stay on disk.
 
@@ -49,19 +55,34 @@ cd Quick-Meaning-Finder
 
 ## Usage
 
+Highlight “The experiment was terminated due to insufficient funding.” With local AI enabled, you might see “The experiment stopped because there wasn't enough money.” Choose **Pin** to keep that explanation visible while you look up another passage.
+
+For a second language, try asking **Follow Up** to “Explain that in Spanish.” This changes one reply. Use **Explanation Language** in the tray to change the default for new lookups. AI can misread details, especially in translations and complex passages. Check important details against the source.
+
+### Selection and shortcuts
+
 - With **Show Explain Button on Text Selection**, highlight text and click **Explain**.
 - In **Explain Automatically on Text Selection**, selecting text opens the popup automatically. Selections longer than 400 characters are skipped to avoid accidental lookups.
 - Choose **Explain Using Keyboard Shortcut Only** to turn off both mouse triggers. Press `Ctrl+Shift+Space` to look up selected text in any mode.
 - The **Explain** button and hotkey use the full selection. If the AI needs more room to explain it, QMF asks you to select a shorter passage.
 - Press `Ctrl+Alt+Shift+Space` to toggle **Explain Automatically on Text Selection**.
+
+### Languages and popups
+
+- Choose **Explanation Language** in the tray. Search 100 options by English or native name, use ↑ and ↓ to choose a result, then press **Enter** or click **Save**. The setting applies to new cards. Other languages bypass the English dictionary and need local AI for fresh answers. Quality varies by model and language. You can request a different language for a single follow-up.
+- **Pin** up to three explanations and continue highlighting text for another lookup. Each card keeps its own history and language until closed. AI requests run one at a time. Closing a card cancels its request. Pinned cards last only until QMF exits.
+- AI answers display bold, italics, bullets and headings as they stream. Copy and Save use readable plain text.
 - Use **Copy Selected Text** to copy your highlight or **Copy Answer** to copy the explanation.
 - Click **Save** to keep the selected text and explanation. Open **Saved Words & Explanations** from the tray to browse saves grouped by date, search the saved text and meanings, or sort alphabetically. Expand an entry to see its source and copy the text or meaning. Choose **Compact** or **Full meanings** to change how much text appears in the list.
 - Click **Follow Up** after a result to send up to four questions or instructions in the same popup. Try “Suggest three alternatives” or “Explain it in simpler words”. The local model uses the selected text and earlier turns as context. With long inputs, it uses the most recent turns that fit. **Copy Answer** and **Save** include completed replies.
 - Click **Retry with AI** to generate a fresh explanation for the current selection. This skips the dictionary and AI cache.
 - In dictionary-only mode, **Retry with AI** and **Follow Up** show a short prompt beside **Set up AI**. Choose **Set up AI** to enable the feature without reinstalling QMF.
 - If the AI reaches its reply limit, QMF automatically tries once more when there is room for a longer reply. **Incomplete answer** marks a partial reply that QMF excludes from the cache and saved terms.
+
+### Tray controls
+
 - Right-click the tray icon to change modes at any time.
-- **AI Model** shows the current file. Choose **Setup AI** to configure local AI. If you move the file, choose **Locate model**. **Disable AI** keeps dictionary lookups and matching cached answers available.
+- **AI Model** shows the current file. Choose **Setup AI** to configure local AI. If you move the file, choose **Locate model**. **Disable AI** keeps English dictionary lookups and matching cached answers available. Select English in **Explanation Language** for dictionary-only use.
 - Choose **AI Processing Mode (CPU/GPU)** to switch between CPU and an available GPU without restarting. QMF keeps the same model and loads it on the next AI request. On systems with only integrated graphics, CPU is the default. You can try a listed integrated GPU at any time.
 - **Change AI Model** lists GGUFs in the app’s `models` folder and files you’ve set up elsewhere. Choose **Locate** to reconnect a moved file or **Add Model** to browse for another file or download a missing preset. Presets already in the folder appear grayed out. Files you picked yourself are marked **(manually added)**.
 - **Copy Diagnostics** copies technical details and the last recorded engine error for troubleshooting. You decide whether to share them. It excludes file paths, custom model filenames, selections and AI replies.
@@ -71,11 +92,11 @@ Both the mouse trigger and the shortcut skip apps in `excluded_processes` and ex
 
 ## Settings
 
-Choose **Advanced Settings (Restart Required)** to open `data/config.json` to change the hotkey, excluded apps, or idle timeout. After saving manual edits, choose **Exit** from the tray menu and relaunch Quick Meaning Finder to apply them. The model unloads after 150 seconds of inactivity by default in both CPU and GPU modes. The tray menu also lets you clear the cache, unload the model, switch between CPU and GPU when available, and enable **Start with Windows**.
+Choose **Advanced Settings (Restart Required)** to open `data/config.json` to change the hotkey, excluded apps, or idle timeout. After saving manual edits, choose **Exit** from the tray menu and relaunch Quick Meaning Finder to apply them. The model unloads after 240 seconds of inactivity by default in both CPU and GPU modes. The tray menu also lets you clear the cache, unload the model, switch between CPU and GPU when available, and enable **Start with Windows**.
 
 QMF stores the active model in `model_path` and remembers previously configured files in `known_models`. The tray updates `ai_enabled` when you enable or disable AI. The `ai_hint_seen` setting records whether QMF has shown the first dictionary-miss explanation. [Example configuration](config.example.json)
 
-`max_tokens` sets the reply limit for the initial explanation. `follow_up_max_tokens` sets the limit for each follow-up reply.
+`max_tokens` sets the reply limit for the initial explanation. `follow_up_max_tokens` sets the limit for each follow-up reply. Both default to 480 tokens. If a reply is cut off, QMF retries once with up to twice the limit if space permits. The 4,096-token context includes the prompt, selection, conversation history and answer. The first upgrade replaces saved values matching the former defaults (120, 240, 2,048 and 150 seconds) with the new defaults.
 
 Saved terms and their window preferences are stored locally in `data/saved_terms.db`. The saved list is independent of the AI cache and stays in the installation folder if you uninstall the app. AI cache entries match the full selection, including capitalization, along with the configured model and lookup prompt. Extra spaces and line breaks are ignored. If an older build cached a partial reply, choose **Retry with AI** for that selection or **Clear Cache** from the tray menu.
 

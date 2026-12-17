@@ -100,7 +100,7 @@ def style_dark_setup(style: ttk.Style) -> None:
     )
 
 
-def add_vertical_scrollbar(parent: tk.Misc, content: tk.Canvas | tk.Text) -> None:
+def add_vertical_scrollbar(parent: tk.Misc, content: tk.Canvas | tk.Text | tk.Listbox) -> None:
     style = ttk.Style(parent)
     scrollbar_style = "Qmf.Vertical.TScrollbar"
     track = "Qmf.Scrollbar.trough"

@@ -52,6 +52,7 @@ class LookupTests(unittest.TestCase):
         self.app.config = AppConfig()
         self.app._ai_action = Mock(return_value=None)
         self.app._model_lock = threading.Lock()
+        self.app._generation_lock = threading.Lock()
         self.app.client = LlamaClient(self.app.config)
         self.app.client._count_prompt_tokens = Mock(return_value=200)
         self.app.server = Mock()
@@ -73,6 +74,10 @@ class LookupTests(unittest.TestCase):
         self.conn.getresponse.side_effect = responses
         self.app._run_stream_worker(1, self.term, self.cancel, **kwargs)
 
+    def cache_model(self):
+        from src.llm_client import prompt_key
+        return self.model + "|" + prompt_key(self.term, self.app.config.explanation_language)
+
     def budgets(self):
         return [json.loads(req.kwargs["body"])["max_tokens"] for req in self.conn.request.call_args_list]
 
@@ -84,10 +89,21 @@ class LookupTests(unittest.TestCase):
         self.app.popup.post_lookup_result.assert_called_with(1, "Dictionary answer", "Dictionary", source="Dictionary")
         self.lookup()
         self.app.popup.post_ai_miss.assert_called_once_with(1)
-        self.app.cache.put(self.term, self.model, "Saved answer")
+        self.app.cache.put(self.term, self.cache_model(), "Saved answer")
         self.lookup()
         self.assertEqual(self.app.popup.post_lookup_result.call_args.args[1], "Saved answer")
         self.app.server.use.assert_not_called()
+
+    def test_language_separates_cache_and_bypasses_english_dictionary(self):
+        with patch("src.main.lookup_definition", return_value="English") as dictionary:
+            self.lookup(stream("Hola", "stop"), language="es")
+            self.lookup(language="es")
+            dictionary.assert_not_called()
+            self.assertEqual(self.app.popup.post_lookup_result.call_args.args[1], "Hola")
+            self.lookup(language="en")
+            self.assertEqual(self.app.popup.post_lookup_result.call_args.args[1], "English")
+            self.lookup(stream("Hallo", "stop"), language="de")
+            self.assertEqual(self.app.cache.count(), 2)
 
     def test_dictionary_only_hint_is_persisted_once(self):
         self.app.config.ai_enabled = False
@@ -126,9 +142,9 @@ class LookupTests(unittest.TestCase):
 
     def test_only_the_completed_retry_is_cached(self):
         self.lookup(stream("Discard me", "length"), stream("Complete", "stop"))
-        self.assertEqual(self.budgets(), [120, 240])
+        self.assertEqual(self.budgets(), [480, 960])
         self.assertEqual(self.app.popup.post_begin_stream.call_count, 2)
-        self.assertEqual(self.app.cache.get(self.term, self.model), "Complete")
+        self.assertEqual(self.app.cache.get(self.term, self.cache_model()), "Complete")
         self.app.popup.post_done.assert_called_once()
         self.lookup()
         self.app.popup.post_lookup_result.assert_called_once()
@@ -136,7 +152,7 @@ class LookupTests(unittest.TestCase):
 
     def test_two_cutoffs_show_only_last_partial_and_preserve_previous_good_answer(self):
         self.app.config.max_tokens = 1
-        self.app.cache.put(self.term, self.model, "Good answer")
+        self.app.cache.put(self.term, self.cache_model(), "Good answer")
         self.lookup(stream("First", "length"), stream("Second", "length"), retry_with_ai=True)
         self.assertEqual(self.budgets(), [1, 2])
         message = self.app.popup.post_error.call_args.args[1]
@@ -144,7 +160,7 @@ class LookupTests(unittest.TestCase):
         self.app.popup.post_status.assert_called_with(1, "Incomplete answer")
         self.assertIn("Second", message)
         self.assertNotIn("First", message)
-        self.assertEqual(self.app.cache.get(self.term, self.model), "Good answer")
+        self.assertEqual(self.app.cache.get(self.term, self.cache_model()), "Good answer")
         self.app.popup.post_done.assert_not_called()
 
     def test_no_retry_when_no_extra_context_remains(self):
@@ -155,9 +171,9 @@ class LookupTests(unittest.TestCase):
         self.app.popup.post_error.assert_called_once()
 
     def test_follow_up_retry_respects_remaining_context(self):
-        self.app.config.context_size = 200 + 300 + 1
+        self.app.config.context_size = 200 + 600 + 1
         self.lookup(stream("Partial", "length"), stream("Done", "stop"), follow_up=("Answer", "Why?"))
-        self.assertEqual(self.budgets(), [240, 300])
+        self.assertEqual(self.budgets(), [480, 600])
         self.app.popup.post_begin_stream.assert_called_once_with(1)
         self.app.popup.post_done.assert_called_once()
         self.assertEqual(self.app.cache.count(), 0)
@@ -165,7 +181,7 @@ class LookupTests(unittest.TestCase):
     def test_cancelled_reply_never_retries_or_caches(self):
         self.app.popup.post_token.side_effect = lambda *_: self.cancel.set()
         self.lookup(stream("Partial", "length"))
-        self.assertEqual(self.budgets(), [120])
+        self.assertEqual(self.budgets(), [480])
         self.app.popup.post_error.assert_not_called()
         self.app.popup.post_done.assert_not_called()
         self.assertEqual(self.app.cache.count(), 0)
@@ -186,7 +202,7 @@ class LookupTests(unittest.TestCase):
             self.lookup(stream(ending, "stop"))
             messages = json.loads(self.conn.request.call_args.kwargs["body"])["messages"]
             self.assertIn(self.term, messages[-1]["content"])
-            self.assertEqual(self.app.cache.get(self.term, self.model), ending)
+            self.assertEqual(self.app.cache.get(self.term, self.cache_model()), ending)
         self.assertEqual(self.app.cache.count(), 2)
 
     def test_oversized_selection_is_rejected_before_generation(self):

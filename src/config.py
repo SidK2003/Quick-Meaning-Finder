@@ -12,6 +12,9 @@ from pathlib import Path
 import sys
 import tempfile
 
+from . import __version__
+from .languages import LANGUAGES
+
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 IS_FROZEN = getattr(sys, "frozen", False)
@@ -65,8 +68,9 @@ class AppConfig:
     gpu_name: str = ""
     gpu_device: str = ""
     gpu_layers: int = 99
-    context_size: int = 2048
-    idle_unload_seconds: int = 150
+    context_size: int = 4096
+    explanation_language: str = "en"
+    idle_unload_seconds: int = 240
 
     hotkey: str = "Ctrl+Shift+Space"
     auto_float_button: bool = True
@@ -82,8 +86,8 @@ class AppConfig:
     ai_hint_seen: bool = False
     enable_thinking: bool = False
     temperature: float = 0.1
-    max_tokens: int = 120
-    follow_up_max_tokens: int = 240
+    max_tokens: int = 480
+    follow_up_max_tokens: int = 480
 
     excluded_processes: tuple[str, ...] = field(
         default_factory=lambda: (
@@ -177,6 +181,8 @@ def load_config(defaults: dict | None = None, *, prepare_environment: bool = Tru
         cfg.gpu_layers = int(merged_data["gpu_layers"])
     cfg.gpu_name = str(merged_data.get("gpu_name", ""))
     cfg.gpu_device = str(merged_data.get("gpu_device", ""))
+    code = str(merged_data.get("explanation_language", "en")).lower()
+    cfg.explanation_language = code if code in LANGUAGES else "en"
     if "context_size" in merged_data:
         cfg.context_size = int(merged_data["context_size"])
     if "idle_unload_seconds" in merged_data:
@@ -240,9 +246,11 @@ def save_user_config(cfg: AppConfig, *, root: Path = APP_ROOT) -> Path:
     """Persist current settings to `data/config.json` (gitignored)."""
     payload = {
         **ai_preferences(cfg, root),
+        **({"installed_version": __version__} if IS_FROZEN else {}),
         "host": cfg.host,
         "port": cfg.port,
         "context_size": cfg.context_size,
+        "explanation_language": cfg.explanation_language,
         "idle_unload_seconds": cfg.idle_unload_seconds,
         "hotkey": cfg.hotkey,
         "auto_float_button": cfg.auto_float_button,

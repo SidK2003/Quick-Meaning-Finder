@@ -18,7 +18,7 @@ Phase 3 adds daily-driver polish:
 # (Note: If you open Settings from the system tray to create `data/config.json`,
 # values in `data/config.json` take priority and persist across restarts.)
 # ==============================================================================
-IDLE_UNLOAD_SECONDS = 150  # Unload after 150 seconds of inactivity (0 = stay loaded)
+IDLE_UNLOAD_SECONDS = 240  # Unload after 240 seconds of inactivity (0 = stay loaded)
 HOTKEY = "Ctrl+Shift+Space"  # Manual shortcut to explain highlighted text anytime
 INSTANT_EXPLAIN_HOTKEY = "Ctrl+Alt+Shift+Space"
 AUTO_FLOAT_BUTTON = (
@@ -35,7 +35,7 @@ REQUIRE_IBEAM_CURSOR = (
 )
 CACHE_ENABLED = True  # Cache valid answers in data/cache.db for < 5 ms repeat lookups
 GPU_LAYERS = 99  # 99 = GPU acceleration, 0 = CPU-only (0 MB VRAM)
-CONTEXT_SIZE = 2048  # Small context keeps active VRAM lean (~1.8-2.2 GB)
+CONTEXT_SIZE = 4096
 MODEL_PATH = "models/Qwen3.5-2B-Q4_K_M.gguf"
 # ==============================================================================
 
@@ -75,9 +75,11 @@ from .config import (
 from .dictionary import lookup_definition
 from . import diagnostics
 from .gpu_check import GPU, detect_gpus, engine_backend, list_devices, match_gpu, preferred_gpu
+from .languages import language_name
+from .language_ui import choose_language
 from .hotkey import GlobalHotkeyListener
 from .llm_client import (
-    LOOKUP_PROMPT_KEY, FollowUpHistory, LlamaClient, ReplyTruncated, SelectionTooLong, app_status_reply,
+    prompt_key, FollowUpHistory, LlamaClient, ReplyTruncated, SelectionTooLong, app_status_reply,
 )
 from .llm_server import LlamaServerManager
 from .mouse_hook import MouseSelectionMonitor
@@ -117,7 +119,7 @@ class QuickMeaningApp:
             self._restore_processing_mode()
 
         self.cache = (
-            DefinitionCache(self.config.cache_path, prompt_key=LOOKUP_PROMPT_KEY)
+            DefinitionCache(self.config.cache_path)
             if self.config.cache_enabled
             else None
         )
@@ -133,7 +135,8 @@ class QuickMeaningApp:
         self._capture_lock = threading.Lock()
         self._capture_request: SelectionRequest | None = None
         self._request_counter = 0
-        self._cancel_event: threading.Event | None = None
+        self._requests: dict[int, threading.Event] = {}
+        self._generation_lock = threading.Lock()
         self._shutdown_lock = threading.Lock()
         self._model_lock = threading.Lock()
         self._is_shutting_down = False
@@ -141,7 +144,7 @@ class QuickMeaningApp:
         self._switch_cancel = threading.Event()
 
         self.popup = MeaningPopupManager(
-            on_close_request=self._cancel_active_stream,
+            on_close_request=self._cancel_card,
             on_float_click=self._on_float_button_clicked,
             on_retry_request=self._handle_retry_request,
             on_setup_ai=self._request_ai_setup,
@@ -186,6 +189,9 @@ class QuickMeaningApp:
                 on_copy_diagnostics=self._copy_diagnostics,
                 on_open_settings=self._open_user_settings,
                 on_exit=self.shutdown,
+                get_language=lambda: language_name(self.config.explanation_language),
+                on_language=lambda: self.popup.post_callback(self._choose_language),
+                on_check_updates=self._check_updates,
                 ai_action=self._ai_action,
                 ai_enabled=lambda: self.config.ai_enabled,
                 on_setup_ai=self._request_ai_setup,
@@ -282,6 +288,20 @@ class QuickMeaningApp:
     # -----------------------------------------------------------------------
     # Tray actions
     # -----------------------------------------------------------------------
+    def _choose_language(self) -> None:
+        def save(code: str) -> None:
+            with self._model_lock:
+                update_user_config({"explanation_language": code})
+                self.config.explanation_language = code
+            self._refresh_tray()
+
+        choose_language(self.popup.root, self.config.explanation_language, save)
+
+    def _check_updates(self) -> None:
+        from .updates import check_updates
+
+        threading.Thread(target=check_updates, args=(self.popup,), daemon=True).start()
+
     def _build_startup_notification(self) -> str:
         """Build a clear first-launch / startup tray toast message."""
         if not self.config.ai_enabled:
@@ -367,11 +387,13 @@ class QuickMeaningApp:
             return "Set up AI"
         return None
 
-    def _ai_miss_message(self) -> str:
+    def _ai_miss_message(self, language: str = "en") -> str:
         if self.config.ai_enabled:
             if not self.config.model_path.is_file():
                 return "Model missing. Locate the file or choose another model."
             return "The AI engine is missing. Open setup to restore it."
+        if language != "en":
+            return "Enable local AI for other explanation languages. The offline dictionary is English only."
         message = "No dictionary entry found."
         with self._model_lock:
             if not self.config.ai_hint_seen:
@@ -413,7 +435,7 @@ class QuickMeaningApp:
             if self._is_shutting_down:
                 return
             self._cancel_active_stream()
-            self.popup.post_close_card(self._request_counter)
+            self.popup.post_close_streams(self._request_counter)
             self.server.unload("AI settings changed")
             update_user_config(ai_preferences(candidate))
             self.config.ai_enabled = candidate.ai_enabled
@@ -547,7 +569,7 @@ class QuickMeaningApp:
                 candidate = select_engine(self.config, APP_ROOT, gpu, report)
             else:
                 self._cancel_active_stream()
-                self.popup.post_close_card(self._request_counter)
+                self.popup.post_close_streams(self._request_counter)
                 self.server.unload("model switch")
                 candidate = prepare_ai(
                     self.config, APP_ROOT, "local", model_path, gpu, report, self._switch_cancel,
@@ -566,21 +588,28 @@ class QuickMeaningApp:
     # -----------------------------------------------------------------------
     # Lookup, streaming, and cache orchestration
     # -----------------------------------------------------------------------
+    def _cancel_card(self, card_id: int) -> None:
+        with self._stream_lock:
+            event = self._requests.pop(card_id, None)
+            if event:
+                event.set()
+
     def _cancel_active_stream(self) -> None:
         with self._stream_lock:
-            if self._cancel_event is not None:
-                self._cancel_event.set()
+            for event in self._requests.values():
+                event.set()
+            self._requests.clear()
 
-    def _next_request(self) -> tuple[int, threading.Event]:
+    def _next_request(self, previous: int | None = None) -> tuple[int, threading.Event]:
         with self._stream_lock:
-            return self._next_request_locked()
-
-    def _next_request_locked(self) -> tuple[int, threading.Event]:
-        if self._cancel_event is not None:
-            self._cancel_event.set()
-        self._request_counter += 1
-        self._cancel_event = threading.Event()
-        return self._request_counter, self._cancel_event
+            if previous is not None:
+                event = self._requests.pop(previous, None)
+                if event:
+                    event.set()
+            self._request_counter += 1
+            event = threading.Event()
+            self._requests[self._request_counter] = event
+            return self._request_counter, event
 
     def _dismiss_capture(self) -> None:
         with self._capture_lock:
@@ -654,46 +683,43 @@ class QuickMeaningApp:
                 return
             self._start_lookup(selection.lookup_text, x, y, selection.original_text)
 
-    def _handle_retry_request(self, term: str) -> None:
-        """Bypass both local lookups and generate a fresh AI explanation."""
+    def _handle_retry_request(self, term: str, previous: int | None = None,
+                              language: str = "en") -> int | None:
         if self._ai_action():
             self._request_ai_setup()
-            return
-        req_id, cancel_event = self._next_request()
-        self.popup.post_switch_request(req_id, status="Retrying with AI...")
-
+            return None
+        req_id, cancel_event = self._next_request(previous)
         threading.Thread(
             target=self._run_stream_worker,
             args=(req_id, term, cancel_event),
-            kwargs={"retry_with_ai": True},
+            kwargs={"retry_with_ai": True, "language": language},
             daemon=True,
         ).start()
+        return req_id
 
     def _handle_follow_up(
-        self, req_id: int, term: str, answer: str, question: str, history: FollowUpHistory,
+        self, req_id: int, term: str, answer: str, question: str, history: FollowUpHistory, language: str,
     ) -> int | None:
         if self._ai_action():
             self._request_ai_setup()
             return None
-        with self._stream_lock:
-            if req_id != self._request_counter or self._cancel_event is None or self._cancel_event.is_set():
-                return None
-            request_id, cancel_event = self._next_request_locked()
+        request_id, cancel_event = self._next_request(req_id)
         threading.Thread(
             target=self._run_stream_worker,
             args=(request_id, term, cancel_event),
-            kwargs={"follow_up": (answer, question), "history": history},
+            kwargs={"follow_up": (answer, question), "history": history, "language": language},
             daemon=True,
         ).start()
         return request_id
 
     def _start_lookup(self, term: str, x: int, y: int, original_text: str | None = None) -> None:
         req_id, cancel_event = self._next_request()
-        self.popup.post_open_card(req_id, term, x, y, "Looking up...", original_text)
-
+        language = self.config.explanation_language
+        self.popup.post_open_card(req_id, term, x, y, "Looking up...", original_text, language)
         threading.Thread(
             target=self._run_stream_worker,
             args=(req_id, term, cancel_event),
+            kwargs={"language": language},
             daemon=True,
         ).start()
 
@@ -703,6 +729,7 @@ class QuickMeaningApp:
         term: str,
         cancel_event: threading.Event,
         *,
+        language: str | None = None,
         retry_with_ai: bool = False,
         follow_up: tuple[str, str] | None = None,
         history: FollowUpHistory = (),
@@ -712,7 +739,8 @@ class QuickMeaningApp:
             if cancel_event.is_set():
                 return
             use_lookup_sources = not retry_with_ai and follow_up is None
-            if use_lookup_sources:
+            language = language or self.config.explanation_language
+            if use_lookup_sources and language == "en":
                 definition = lookup_definition(term)
                 if cancel_event.is_set():
                     return
@@ -725,6 +753,7 @@ class QuickMeaningApp:
             # Keep legacy keys for managed models and distinguish external files with identical names.
             model_name = model_path.name
             cache_key = model_name if model_path.parent == MODELS_DIR else os.path.normcase(str(model_path))
+            cache_key += "|" + prompt_key(term, language)
             prompt = term if follow_up is None else follow_up[1]
             source = next(
                 (
@@ -754,7 +783,9 @@ class QuickMeaningApp:
                 self.popup.post_begin_stream(req_id)
                 self.popup.post_status(req_id, "Retrying...")
 
-            with self.server.use():
+            if self._generation_lock.locked():
+                self.popup.post_status(req_id, "Waiting for AI...")
+            with self._generation_lock, self.server.use():
                 with self._model_lock:
                     if cancel_event.is_set() or model_path != self.config.model_path:
                         return
@@ -783,11 +814,11 @@ class QuickMeaningApp:
                     self.popup.post_begin_stream(req_id)
                 self.popup.post_status(req_id, "Streaming...")
                 if follow_up is None:
-                    tokens = self.client.stream_explanation(term, cancel_event, on_retry=restart_reply)
+                    tokens = self.client.stream_explanation(term, cancel_event, language=language, on_retry=restart_reply)
                 else:
                     answer, question = follow_up
                     tokens = self.client.stream_follow_up(
-                        term, answer, question, cancel_event, history=history, on_retry=restart_reply,
+                        term, answer, question, cancel_event, history=history, language=language, on_retry=restart_reply,
                     )
                 for token in tokens:
                     if cancel_event.is_set():
@@ -870,6 +901,17 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    if IS_FROZEN and REGISTERED_INSTALL_FOLDER and USER_CONFIG_FILE.is_file() and not args.autostart:
+        from .install_location import installed_executable
+        from .updates import offer_upgrade
+
+        running = Path(sys.executable).resolve()
+        if running != installed_executable(REGISTERED_INSTALL_FOLDER).resolve():
+            app_file = offer_upgrade(running, REGISTERED_INSTALL_FOLDER, SingleInstanceLock(None))
+            if app_file:
+                _launch_process([str(app_file)], app_file.parent)
+            return 0
+
     cfg_preview = load_config(prepare_environment=not IS_FROZEN)
     has_saved_settings = USER_CONFIG_FILE.is_file()
     # A missing external drive or engine should still allow dictionary lookups.
@@ -895,27 +937,14 @@ def main() -> int:
         _ensure_stdio_for_background(cfg_preview.app_log_path)
 
     if REGISTERED_INSTALL_FOLDER is not None and has_saved_settings:
-        from .install_location import (
-            EXECUTABLE_NAME,
-            UNINSTALLER_NAME,
-            install_executable,
-        )
+        from .install_location import UNINSTALLER_NAME, install_executable
 
         uninstaller = REGISTERED_INSTALL_FOLDER / UNINSTALLER_NAME
-        running_executable = Path(sys.executable).resolve()
-        installed_executable = (REGISTERED_INSTALL_FOLDER / EXECUTABLE_NAME).resolve()
-        refresh_uninstaller = (
-            not args.autostart and running_executable != installed_executable
-        )
-        if refresh_uninstaller or not uninstaller.exists():
+        if not uninstaller.exists():
             try:
-                install_executable(
-                    running_executable,
-                    uninstaller,
-                    replace_existing=refresh_uninstaller,
-                )
+                install_executable(Path(sys.executable), uninstaller)
             except OSError as error:
-                print(f"Could not update {UNINSTALLER_NAME}: {error}")
+                print(f"Could not restore {UNINSTALLER_NAME}: {error}")
 
     if needs_setup:
         from .first_run import run_first_setup

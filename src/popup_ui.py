@@ -20,6 +20,7 @@ import tkinter as tk
 from tkinter import font, messagebox
 from typing import Callable
 
+from .markdown import plain_text, spans
 from .capture import SelectionRequest
 from .llm_client import FollowUpHistory
 from .saved_terms import SavedTermsStore
@@ -38,6 +39,7 @@ MIN_TEXT_LINES = 3
 MAX_TEXT_LINES = 11
 MAX_QUESTION_CHARS = 400
 MAX_FOLLOW_UPS = 4
+MAX_PINS = 3
 
 # Extended Win32 styles for the floating quick-search button
 GWL_EXSTYLE = -20
@@ -153,19 +155,19 @@ def _action_button(parent: tk.Misc, label: str, command: Callable[[], None]) -> 
 
 
 class MeaningPopupManager:
-    """Controls the hidden Tk root and the compact always-on-top explanation card."""
+    """Manage one transient card and up to three pinned conversations on a single Tk root."""
 
     def __init__(
         self,
-        on_close_request: Callable[[], None],
+        on_close_request: Callable[[int], None],
         on_float_click: Callable[[SelectionRequest, int, int], None] | None = None,
-        on_retry_request: Callable[[str], None] | None = None,
+        on_retry_request: Callable[[str, int, str], int | None] | None = None,
         float_timeout_ms: int = 3500,
-        on_follow_up: Callable[[int, str, str, str, FollowUpHistory], int | None] | None = None,
+        on_follow_up: Callable[[int, str, str, str, FollowUpHistory, str], int | None] | None = None,
         saved_terms: SavedTermsStore | None = None,
         ai_action: Callable[[], str | None] = lambda: None,
         on_setup_ai: Callable[[], None] | None = None,
-        ai_miss_message: Callable[[], str] = lambda: "No dictionary entry found.",
+        ai_miss_message: Callable[[str], str] = lambda _lang: "No dictionary entry found.",
     ) -> None:
         _enable_dpi_awareness()
 
@@ -188,45 +190,14 @@ class MeaningPopupManager:
         self.clipboard_hwnd = _user32.GetAncestor(root_hwnd, GA_ROOT) or root_hwnd
 
         self._ui_queue: queue.Queue[tuple] = queue.Queue()
-        self._popup: tk.Toplevel | None = None
-        self._popup_hwnd: int | None = None
-        self._drag_offset: tuple[int, int] | None = None
-        self._resize_origin: tuple[int, int, int, int, int, int] | None = None
-        self._manually_resized = False
-        self._text_box: tk.Text | None = None
-        self._term_label: tk.Label | None = None
-        self._status_label: tk.Label | None = None
-        self._copy_btn: tk.Button | None = None
-        self._copy_selection_btn: tk.Button | None = None
-        self._save_btn: tk.Button | None = None
-        self._retry_btn: tk.Button | None = None
-        self._follow_up_btn: tk.Button | None = None
-        self._pin_btn: tk.Button | None = None
-        self._follow_up_frame: tk.Frame | None = None
-        self._follow_up_entry: tk.Entry | None = None
-        self._ask_btn: tk.Button | None = None
-        self._actions_frame: tk.Frame | None = None
-
+        self._active: ExplanationCard | None = None
+        self._pins: list[ExplanationCard] = []
         # Phase 2: Floating quick-search button state
         self._float_win: tk.Toplevel | None = None
         self._float_label: tk.Label | None = None
         self._float_after_id: str | None = None
         self._float_request: SelectionRequest | None = None
         self._float_pos: tuple[int, int] = (0, 0)
-
-        self._current_request_id = 0
-        self._current_term = ""
-        self._original_text = ""
-        self._current_answer = ""
-        self._answer_source: str | None = None
-        self._follow_ups: list[tuple[str, str]] = []
-        self._follow_up_sources: list[str] = []
-        self._pending_question = ""
-        self._pending_answer = ""
-        self._editing_follow_up = False
-        self._is_pinned = False
-        self._is_streaming = False
-        self._opened_at_ms = 0
 
     def run_mainloop(self) -> None:
         """Start processing queued UI events and enter tkinter's main loop."""
@@ -241,13 +212,9 @@ class MeaningPopupManager:
     # Thread-safe methods called by background workers
     # -----------------------------------------------------------------------
     def post_open_card(
-        self, request_id: int, term: str, x: int, y: int, status: str, original_text: str | None = None,
+        self, request_id: int, term: str, x: int, y: int, status: str, original_text: str | None = None, language: str = "en",
     ) -> None:
-        self._ui_queue.put(("open_card", request_id, term, x, y, status, original_text))
-
-    def post_switch_request(self, request_id: int, status: str) -> None:
-        """Switch an already-open card to a new request ID for a retry."""
-        self._ui_queue.put(("switch_request", request_id, status))
+        self._ui_queue.put(("open_card", request_id, term, x, y, status, original_text, language))
 
     def post_status(self, request_id: int, status: str) -> None:
         self._ui_queue.put(("status", request_id, status))
@@ -287,20 +254,26 @@ class MeaningPopupManager:
     def post_setup_ai(self, open_setup: Callable[[], None]) -> None:
         self._ui_queue.put(("setup_ai", open_setup))
 
+    def post_callback(self, callback: Callable[[], None]) -> None:
+        self._ui_queue.put(("callback", callback))
+
+    def _cards(self) -> list["ExplanationCard"]:
+        return self._pins + ([self._active] if self._active else [])
+
     def _open_ai_setup(self, open_setup: Callable[[], None]) -> None:
         self.setup_open = True
-        if self._popup is not None:
-            if self._is_streaming:
-                self.close_popup()
+        for card in self._cards():
+            if card._is_streaming:
+                card.close_popup()
             else:
-                self._popup.withdraw()
+                card._popup.withdraw()
         try:
             open_setup()
         finally:
             self.setup_open = False
-            if self._popup is not None:
-                self._popup.deiconify()
-                self._set_streaming(False)
+            for card in self._cards():
+                card._popup.deiconify()
+                card._set_streaming(False)
 
     def post_show_float_button(self, request: SelectionRequest, x: int, y: int) -> None:
         """Show the tiny quick-search pill near `(x, y)` without stealing focus."""
@@ -313,30 +286,31 @@ class MeaningPopupManager:
         """Hide the floating quick-search button if it is visible."""
         self._ui_queue.put(("hide_float",))
 
-    def post_close_card(self, request_id: int) -> None:
-        self._ui_queue.put(("close_card", request_id))
+    def post_close_streams(self, through_request: int) -> None:
+        self._ui_queue.put(("close_streams", through_request))
 
     def post_dismiss_on_input(self, clicked_window: int | None = None) -> bool:
-        """Report whether a card is open and dismiss it on outside input if unpinned."""
-        popup = self._popup
-        if self.setup_open or popup is None:
+        # Hooks run off the Tk thread. Pinned windows must never block external selection.
+        card = self._active
+        if self.setup_open or card is None:
             return False
-        # Use the window hit at button-down even if the card has since moved.
-        if not self._is_pinned and (clicked_window is None or clicked_window != self._popup_hwnd):
-            self._ui_queue.put(("dismiss_on_input", popup))
+        if clicked_window is None or clicked_window != card._popup_hwnd:
+            self._ui_queue.put(("dismiss_on_input", card))
         return True
 
     def post_dismiss_on_key(self) -> bool:
-        """Keep pinned cards and focused follow-up forms open during keyboard input."""
-        if self._is_pinned:
-            return False
-        if self._editing_follow_up and _user32.GetForegroundWindow() == self._popup_hwnd:
+        card = self._active
+        if card and card._editing_follow_up and _user32.GetForegroundWindow() == card._popup_hwnd:
             return False
         return self.post_dismiss_on_input()
 
-    # -----------------------------------------------------------------------
-    # Main-thread queue dispatcher
-    # -----------------------------------------------------------------------
+    def _new_card(self, language: str) -> "ExplanationCard":
+        if self._active:
+            self._active.close_popup()
+        self._hide_float_button()
+        self._active = ExplanationCard(self, language)
+        return self._active
+
     def _poll_queue(self) -> None:
         try:
             while True:
@@ -345,7 +319,8 @@ class MeaningPopupManager:
 
                 if kind == "quit_app":
                     self._hide_float_button()
-                    self._destroy_popup()
+                    for card in self._cards():
+                        card.close_popup()
                     if self._saved_terms_window is not None:
                         self._saved_terms_window.close()
                     if self.setup_open:
@@ -368,11 +343,8 @@ class MeaningPopupManager:
                     # Continue servicing shutdown and tray events during wait_window.
                     self.root.after_idle(self._open_ai_setup, event[1])
 
-                elif kind == "ai_miss":
-                    if self._popup is not None and event[1] == self._current_request_id:
-                        self._replace_body_text(self._ai_miss_message(), tag="muted")
-                        self._set_status("Dictionary")
-                        self._set_streaming(False)
+                elif kind == "callback":
+                    self.root.after_idle(event[1])
 
                 elif kind == "show_float":
                     _, request, x, y = event
@@ -386,85 +358,243 @@ class MeaningPopupManager:
                     self._hide_float_button()
 
                 elif kind == "dismiss_on_input":
-                    _, popup = event
-                    if popup is self._popup and not self._is_pinned:
-                        self.close_popup()
+                    if event[1] is self._active:
+                        self._active.close_popup()
 
-                elif kind == "close_card":
-                    _, req_id = event
-                    if req_id == self._current_request_id:
-                        self._destroy_popup()
+                elif kind == "close_streams":
+                    for card in self._cards():
+                        if card._current_request_id <= event[1]:
+                            if card._is_streaming:
+                                card.close_popup()
+                            else:
+                                card._set_streaming(False)
 
                 elif kind == "open_card":
-                    _, req_id, term, x, y, status, original_text = event
-                    self._hide_float_button()
-                    self._open_card(req_id, term, x, y, status, original_text)
-
-                elif kind == "switch_request" and self._popup is not None:
-                    _, req_id, status = event
-                    if req_id <= self._current_request_id:
-                        continue
-                    self._current_request_id = req_id
-                    self._current_answer = ""
-                    self._answer_source = None
-                    self._reset_follow_up()
-                    if self._status_label:
-                        self._status_label.config(text=status)
-                    self._replace_body_text("")
-                    self._set_streaming(True)
+                    _, req_id, term, x, y, status, original_text, language = event
+                    self._new_card(language)._open_card(req_id, term, x, y, status, original_text)
 
                 elif kind == "notice":
                     _, req_id, title, message, x, y = event
-                    self._open_card(req_id, title, x, y, "Info")
-                    self._current_term = ""
-                    self._original_text = ""
-                    self._replace_body_text(message, tag="muted")
-                    self._set_streaming(False)
+                    card = self._new_card("en")
+                    card._open_card(req_id, title, x, y, "Info")
+                    card._current_term = card._original_text = ""
+                    card._replace_body_text(message, tag="muted")
+                    card._set_streaming(False)
 
-                elif kind == "status":
-                    _, req_id, status = event
-                    if req_id == self._current_request_id and self._status_label:
-                        self._status_label.config(text=status)
-
-                elif kind == "begin_stream":
-                    _, req_id = event
-                    if req_id == self._current_request_id:
-                        if self._pending_question:
-                            self._begin_follow_up_reply()
-                        else:
-                            self._current_answer = ""
-                            self._answer_source = None
-                            self._replace_body_text("")
-                        self._set_streaming(True)
-
-                elif kind == "token":
-                    _, req_id, token = event
-                    if req_id == self._current_request_id:
-                        self._append_token(token)
-
-                elif kind == "done":
-                    _, req_id, source = event
-                    if req_id == self._current_request_id:
-                        self._finalize_answer(source)
-
-                elif kind == "lookup_result":
-                    _, req_id, answer, status, source = event
-                    if req_id == self._current_request_id:
-                        self._show_lookup_result(answer, status, source)
-
-                elif kind == "error":
-                    _, req_id, message = event
-                    if req_id == self._current_request_id:
-                        self._show_error(message)
+                else:
+                    for card in self._cards():
+                        if card._current_request_id == event[1]:
+                            card.handle_event(event)
+                            break
 
         except queue.Empty:
             pass
 
         self.root.after(20, self._poll_queue)
 
-    # -----------------------------------------------------------------------
-    # Popup construction & layout helpers (main thread only)
-    # -----------------------------------------------------------------------
+    def _open_saved_terms(self) -> None:
+        if self._saved_terms is None:
+            return
+        self._hide_float_button()
+        if self._active:
+            self._active.close_popup()
+        try:
+            if self._saved_terms_window is None:
+                self._saved_terms_window = SavedTermsWindow(self.root, self._saved_terms)
+            self._saved_terms_window.show()
+        except (OSError, sqlite3.Error) as error:
+            print(f"[saved terms] Could not open the library: {error}")
+            messagebox.showerror("Saved Terms", "The saved terms database could not be opened.", parent=self.root)
+
+    def _ensure_float_window(self) -> None:
+        if self._float_win is not None and self._float_win.winfo_exists():
+            return
+
+        win = tk.Toplevel(self.root)
+        win.withdraw()
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg=BORDER_COLOR)
+
+        inner = tk.Frame(win, bg=BG_CARD)
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+
+        lbl = tk.Label(
+            inner,
+            text="Explain",
+            bg=BG_CARD,
+            fg=TEXT_PRIMARY,
+            font=("Segoe UI", 9, "bold"),
+            padx=11,
+            pady=5,
+            cursor="hand2",
+        )
+        lbl.pack()
+
+        def _on_enter(_e: tk.Event) -> None:
+            if self._float_request is not None:
+                lbl.config(bg=BG_PIN_ACTIVE, fg="#FFFFFF")
+
+        def _on_leave(_e: tk.Event) -> None:
+            lbl.config(bg=BG_CARD, fg=TEXT_PRIMARY)
+
+        def _on_click(_e: tk.Event) -> None:
+            request = self._float_request
+            if request is None:
+                return
+            x, y = self._float_pos
+            self._hide_float_button()
+            if self._on_float_click:
+                self._on_float_click(request, x, y)
+
+        lbl.bind("<Enter>", _on_enter)
+        lbl.bind("<Leave>", _on_leave)
+        lbl.bind("<Button-1>", _on_click)
+
+        self._float_win = win
+        self._float_label = lbl
+        _make_non_activating_toolwindow(win)
+        _apply_win11_rounded_corners(win)
+
+    def _show_float_button(self, request: SelectionRequest, x: int, y: int) -> None:
+        self._ensure_float_window()
+        if not self._float_win or not self._float_label:
+            return
+
+        if self._float_after_id is not None:
+            try:
+                self.root.after_cancel(self._float_after_id)
+            except Exception:
+                pass
+            self._float_after_id = None
+
+        self._float_request = request
+        self._float_pos = (x, y)
+        self._float_label.config(bg=BG_CARD, fg=TEXT_PRIMARY)
+
+        self._float_win.update_idletasks()
+        w = max(72, self._float_win.winfo_reqwidth())
+        h = max(28, self._float_win.winfo_reqheight())
+        left, top, right, bottom = _get_work_area_for_point(x, y)
+
+        # Place slightly above-right of the cursor (or flip below if near top edge)
+        pos_x = x + 10
+        pos_y = y - h - 10
+        if pos_x + w > right - 8:
+            pos_x = max(left + 8, x - w - 10)
+        if pos_y < top + 8:
+            pos_y = min(bottom - h - 8, y + 18)
+
+        self._float_win.geometry(f"{w}x{h}+{pos_x}+{pos_y}")
+
+        # Ensure WS_EX_NOACTIVATE is set before showing so browser/PDF keeps focus
+        _make_non_activating_toolwindow(self._float_win)
+        hwnd = _user32.GetAncestor(self._float_win.winfo_id(), 2) or self._float_win.winfo_id()
+        self._float_win.deiconify()
+        _user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
+        self._float_win.lift()
+
+        self._float_after_id = self.root.after(self._float_timeout_ms, self._hide_float_button)
+
+    def _hide_float_button(self) -> None:
+        self._float_request = None
+        if self._float_after_id is not None:
+            try:
+                self.root.after_cancel(self._float_after_id)
+            except Exception:
+                pass
+            self._float_after_id = None
+
+        if self._float_win is not None and self._float_win.winfo_exists():
+            self._float_win.withdraw()
+
+
+class ExplanationCard:
+    """Own one window and its conversation. The manager routes events by request ID."""
+
+    def __init__(self, manager: MeaningPopupManager, language: str) -> None:
+        self.manager = manager
+        self.root = manager.root
+        self.language = language
+        self._render_job: str | None = None
+        self._dictionary = False
+        self._popup: tk.Toplevel | None = None
+        self._popup_hwnd: int | None = None
+        self._drag_offset: tuple[int, int] | None = None
+        self._resize_origin: tuple[int, int, int, int, int, int] | None = None
+        self._manually_resized = False
+        self._text_box: tk.Text | None = None
+        self._term_label: tk.Label | None = None
+        self._status_label: tk.Label | None = None
+        self._copy_btn: tk.Button | None = None
+        self._copy_selection_btn: tk.Button | None = None
+        self._save_btn: tk.Button | None = None
+        self._retry_btn: tk.Button | None = None
+        self._follow_up_btn: tk.Button | None = None
+        self._pin_btn: tk.Button | None = None
+        self._follow_up_frame: tk.Frame | None = None
+        self._follow_up_entry: tk.Entry | None = None
+        self._ask_btn: tk.Button | None = None
+        self._actions_frame: tk.Frame | None = None
+
+        self._current_request_id = 0
+        self._current_term = ""
+        self._original_text = ""
+        self._current_answer = ""
+        self._answer_source: str | None = None
+        self._follow_ups: list[tuple[str, str]] = []
+        self._follow_up_sources: list[str] = []
+        self._pending_question = ""
+        self._pending_answer = ""
+        self._editing_follow_up = False
+        self._is_pinned = False
+        self._is_streaming = False
+        self._opened_at_ms = 0
+
+    def handle_event(self, event: tuple) -> None:
+        kind = event[0]
+        if kind == "ai_miss":
+            self._replace_body_text(self.manager._ai_miss_message(self.language), tag="muted")
+            self._set_status("Dictionary" if self.language == "en" else "AI required")
+            self._set_streaming(False)
+            return
+        if kind == "status":
+            _, req_id, status = event
+            if req_id == self._current_request_id and self._status_label:
+                self._status_label.config(text=status)
+
+        elif kind == "begin_stream":
+            self._cancel_render()
+            _, req_id = event
+            if req_id == self._current_request_id:
+                if self._pending_question:
+                    self._begin_follow_up_reply()
+                else:
+                    self._current_answer = ""
+                    self._answer_source = None
+                    self._replace_body_text("")
+                self._set_streaming(True)
+
+        elif kind == "token":
+            _, req_id, token = event
+            if req_id == self._current_request_id:
+                self._append_token(token)
+
+        elif kind == "done":
+            _, req_id, source = event
+            if req_id == self._current_request_id:
+                self._finalize_answer(source)
+
+        elif kind == "lookup_result":
+            _, req_id, answer, status, source = event
+            if req_id == self._current_request_id:
+                self._show_lookup_result(answer, status, source)
+
+        elif kind == "error":
+            _, req_id, message = event
+            if req_id == self._current_request_id:
+                self._show_error(message)
+
     def _open_card(
         self, request_id: int, term: str, x: int, y: int, status: str, original_text: str | None = None,
     ) -> None:
@@ -599,6 +729,9 @@ class MeaningPopupManager:
         body_font = font.Font(root=win, font=self._text_box.cget("font"))
         self._text_line_height = body_font.metrics("linespace")
         self._text_box.bind("<Map>", lambda _event: self._resize_to_fit_text())
+        for name, size, weight in (("bold", 10, "bold"), ("italic", 10, "italic"),
+                                   ("h1", 13, "bold"), ("h2", 12, "bold"), ("h3", 11, "bold")):
+            self._text_box.tag_configure(name, font=("Segoe UI", size, weight))
         self._text_box.tag_configure("muted", foreground=TEXT_MUTED)
         self._text_box.tag_configure("warn", foreground=TEXT_WARNING)
         self._text_box.tag_configure("question", foreground=TEXT_PRIMARY, font=("Segoe UI", 10, "bold"))
@@ -668,7 +801,7 @@ class MeaningPopupManager:
         self._status_label.pack(side="right", fill="x", expand=True)
 
         self._setup_row = tk.Frame(footer, bg=BG_CARD)
-        self._setup_btn = _action_button(self._setup_row, "Set up AI", self._on_setup_ai)
+        self._setup_btn = _action_button(self._setup_row, "Set up AI", self.manager._on_setup_ai)
         self._setup_btn.pack(side="left")
         self._setup_hint = tk.Label(
             self._setup_row, text="", bg=BG_CARD, fg=TEXT_PRIMARY, font=("Segoe UI", 8),
@@ -701,6 +834,17 @@ class MeaningPopupManager:
         if pos_y + height > bottom - 8:
             pos_y = max(top + 8, y - height - 14)
 
+        for pin in self.manager._pins:
+            win = pin._popup
+            px, py = win.winfo_x(), win.winfo_y()
+            if (pos_x < px + win.winfo_width() and pos_x + width > px
+                    and pos_y < py + win.winfo_height() and pos_y + height > py):
+                if px + win.winfo_width() + width + 16 <= right:
+                    pos_x = px + win.winfo_width() + 8
+                elif px - width - 8 >= left:
+                    pos_x = px - width - 8
+                else:
+                    pos_y = min(bottom - height, py + 36)
         self._popup.geometry(f"{width}x{height}+{pos_x}+{pos_y}")
 
     def _resize_to_fit_text(self, *, layout_changed: bool = False) -> None:
@@ -739,22 +883,42 @@ class MeaningPopupManager:
         self._text_box.config(state="disabled")
         self._resize_to_fit_text()
 
+    def _cancel_render(self) -> None:
+        if self._render_job is not None:
+            self.root.after_cancel(self._render_job)
+            self._render_job = None
+
     def _append_token(self, token: str) -> None:
-        if not self._text_box:
-            return
-        at_end = self._text_box.yview()[1] >= 1.0
         if self._pending_question:
             self._pending_answer += token
         else:
             self._current_answer += token
-        self._text_box.config(state="normal")
-        self._text_box.insert("end", token)
-        self._text_box.config(state="disabled")
+        if self._render_job is None:
+            self._render_job = self.root.after(50, self._render_reply)
+
+    def _render_reply(self) -> None:
+        """Reparse just this reply so markers can arrive in separate stream chunks."""
+        self._cancel_render()
+        box = self._text_box
+        start = "reply_start" if self._pending_question else "1.0"
+        raw = self._pending_answer if self._pending_question else self._current_answer
+        top, bottom = box.yview()
+        selected = box.tag_ranges("sel")
+        box.config(state="normal")
+        box.delete(start, "end-1c")
+        for value, tag in spans(raw):
+            box.insert("end", value, tag)
+        if selected:
+            box.tag_add("sel", *selected)
+        box.config(state="disabled")
         self._resize_to_fit_text()
-        if at_end:
-            self._text_box.see("end")
+        if bottom >= 1 and not selected:
+            box.see("end")
+        else:
+            box.yview_moveto(top)
 
     def _finalize_answer(self, source: str | None = None) -> None:
+        self._render_reply()
         if self._pending_question:
             self._follow_ups.append((self._pending_question, self._pending_answer.strip()))
             if source is not None and source not in self._follow_up_sources:
@@ -785,15 +949,20 @@ class MeaningPopupManager:
     def _show_lookup_result(self, answer: str, status: str, source: str | None = None) -> None:
         self._current_answer = answer
         self._answer_source = source
-        self._replace_body_text(answer)
+        self._dictionary = status == "Dictionary"
+        if self._dictionary:
+            self._replace_body_text(answer)
+        else:
+            self._render_reply()
         self._set_status(status)
         self._set_streaming(False)
 
     def _show_error(self, message: str) -> None:
+        self._cancel_render()
         if self._pending_question:
             self._pending_question = self._pending_answer = ""
             self._text_box.config(state="normal")
-            self._text_box.delete("follow_up_start", "end")
+            self._text_box.delete("follow_up_start", "end-1c")
             self._text_box.insert("end", f"\n\n{message}", "warn")
             self._text_box.config(state="disabled")
             self._resize_to_fit_text()
@@ -815,7 +984,7 @@ class MeaningPopupManager:
         has_term = bool(self._current_term)
         ready = has_term and not streaming
         answered = ready and bool(self._current_answer.strip())
-        action = self._ai_action() if ready else None
+        action = self.manager._ai_action() if ready else None
         setup_was_visible = bool(self._setup_row.winfo_manager())
         self._setup_hint.config(text="")
         if action:
@@ -823,14 +992,14 @@ class MeaningPopupManager:
             self._setup_row.pack(fill="x", pady=(5, 0))
         else:
             self._setup_row.pack_forget()
-        can_ask = not action and answered and self._on_follow_up is not None and len(self._follow_ups) < MAX_FOLLOW_UPS
+        can_ask = not action and answered and self.manager._on_follow_up is not None and len(self._follow_ups) < MAX_FOLLOW_UPS
         if self._follow_up_entry is not None:
             self._follow_up_entry.config(state="readonly" if streaming else "normal")
         for button, enabled in (
-            (self._retry_btn, ready and self._on_retry_request),
+            (self._retry_btn, ready and self.manager._on_retry_request),
             (self._copy_btn, answered),
             (self._copy_selection_btn, bool(self._original_text)),
-            (self._save_btn, answered and self._saved_terms is not None),
+            (self._save_btn, answered and self.manager._saved_terms is not None),
             (self._follow_up_btn, can_ask or bool(action)),
             (self._ask_btn, can_ask),
         ):
@@ -841,7 +1010,7 @@ class MeaningPopupManager:
             self._resize_to_fit_text(layout_changed=True)
 
     def _prompt_ai_setup(self, feature: str) -> bool:
-        action = self._ai_action()
+        action = self.manager._ai_action()
         if not action:
             return False
         self._setup_btn.config(text=action)
@@ -851,6 +1020,19 @@ class MeaningPopupManager:
         return True
 
     def _toggle_pin(self) -> None:
+        if not self._current_term:
+            return
+        if self._is_pinned:
+            if self.manager._active:
+                self.manager._active.close_popup()
+            self.manager._pins.remove(self)
+            self.manager._active = self
+        else:
+            if len(self.manager._pins) >= MAX_PINS:
+                self._set_status("Unpin one first")
+                return
+            self.manager._active = None
+            self.manager._pins.append(self)
         self._is_pinned = not self._is_pinned
         if self._pin_btn:
             self._pin_btn.config(
@@ -859,14 +1041,24 @@ class MeaningPopupManager:
             )
 
     def _handle_retry_click(self) -> None:
-        if self._is_streaming or not self._current_term or not self._on_retry_request:
+        if self._is_streaming or not self._current_term or not self.manager._on_retry_request:
             return
         if not self._prompt_ai_setup("use this feature"):
-            self._on_retry_request(self._current_term)
+            req = self.manager._on_retry_request(self._current_term, self._current_request_id, self.language)
+            if req is not None:
+                self._current_request_id = req
+                self._current_answer = ""
+                self._dictionary = False
+                self._answer_source = None
+                self._reset_follow_up()
+                self._set_status("Retrying with AI...")
+                self._replace_body_text("")
+                self._set_streaming(True)
 
     def _answer_on_card(self) -> str:
-        sections = [self._current_answer.strip()]
-        sections.extend(f"Follow-up: {question}\n{answer}" for question, answer in self._follow_ups)
+        answer = self._current_answer.strip()
+        sections = [answer if self._dictionary else plain_text(answer)]
+        sections.extend(f"Follow-up: {question}\n{plain_text(answer)}" for question, answer in self._follow_ups)
         return "\n\n".join(sections)
 
     def _handle_copy_click(self) -> None:
@@ -888,7 +1080,7 @@ class MeaningPopupManager:
             self._set_status(copied_status)
 
     def _save_current_answer(self) -> None:
-        if self._is_streaming or self._saved_terms is None:
+        if self._is_streaming or self.manager._saved_terms is None:
             return
         answer = self._answer_on_card()
         if not self._original_text or not answer:
@@ -899,28 +1091,15 @@ class MeaningPopupManager:
             follow_ups_by = "Follow-ups by " + ", ".join(other_sources)
             source = f"{source} · {follow_ups_by}" if source else follow_ups_by
         try:
-            added = self._saved_terms.save(self._original_text, answer, source=source)
+            added = self.manager._saved_terms.save(self._original_text, answer, source=source)
         except (OSError, sqlite3.Error) as error:
             print(f"[saved terms] Could not save the explanation: {error}")
             self._set_status("Save failed")
         else:
             self._set_status("Saved" if added else "Already saved")
-            window = self._saved_terms_window
+            window = self.manager._saved_terms_window
             if window is not None and window.window.state() != "withdrawn":
                 window.refresh()
-
-    def _open_saved_terms(self) -> None:
-        if self._saved_terms is None:
-            return
-        self._hide_float_button()
-        self.close_popup()
-        try:
-            if self._saved_terms_window is None:
-                self._saved_terms_window = SavedTermsWindow(self.root, self._saved_terms)
-            self._saved_terms_window.show()
-        except (OSError, sqlite3.Error) as error:
-            print(f"[saved terms] Could not open the library: {error}")
-            messagebox.showerror("Saved Terms", "The saved terms database could not be opened.", parent=self.root)
 
     def _toggle_follow_up(self) -> None:
         if self._editing_follow_up:
@@ -973,15 +1152,15 @@ class MeaningPopupManager:
     def _submit_follow_up(self, _event: tk.Event | None = None) -> str:
         if (
             not self._editing_follow_up or self._is_streaming
-            or len(self._follow_ups) >= MAX_FOLLOW_UPS or self._on_follow_up is None
+            or len(self._follow_ups) >= MAX_FOLLOW_UPS or self.manager._on_follow_up is None
         ):
             return "break"
         question = self._follow_up_entry.get().strip()
         if not question or len(question) > MAX_QUESTION_CHARS:
             self._set_status("Enter a request" if not question else "400 characters max")
             return "break"
-        request_id = self._on_follow_up(
-            self._current_request_id, self._current_term, self._current_answer, question, tuple(self._follow_ups),
+        request_id = self.manager._on_follow_up(
+            self._current_request_id, self._current_term, self._current_answer, question, tuple(self._follow_ups), self.language,
         )
         if request_id is None:
             return "break"
@@ -999,10 +1178,12 @@ class MeaningPopupManager:
         self._pending_answer = ""
         self._text_box.config(state="normal")
         if "follow_up_start" in self._text_box.mark_names():
-            self._text_box.delete("follow_up_start", "end")
+            self._text_box.delete("follow_up_start", "end-1c")
         self._text_box.mark_set("follow_up_start", "end-1c")
         self._text_box.mark_gravity("follow_up_start", "left")
         self._text_box.insert("end", f"\n\nFollow-up: {self._pending_question}\n", "question")
+        self._text_box.mark_set("reply_start", "end-1c")
+        self._text_box.mark_gravity("reply_start", "left")
         self._text_box.config(state="disabled")
         self._resize_to_fit_text()
         self._text_box.see("end")
@@ -1065,7 +1246,7 @@ class MeaningPopupManager:
         return "break"
 
     def _on_focus_out(self, _event: tk.Event) -> None:
-        if self.setup_open or self._is_pinned or not self._popup:
+        if self.manager.setup_open or self._is_pinned or not self._popup:
             return
         # Ignore brief focus jitter right after the card opens
         now_ms = int(self.root.tk.call("clock", "milliseconds"))
@@ -1077,7 +1258,12 @@ class MeaningPopupManager:
 
     def close_popup(self) -> None:
         if self._popup is not None:
-            self._on_close_request()
+            if self._is_pinned:
+                self.manager._pins.remove(self)
+            elif self.manager._active is self:
+                self.manager._active = None
+            self.manager._on_close_request(self._current_request_id)
+            self._cancel_render()
             self._destroy_popup()
 
     def _destroy_popup(self) -> None:
@@ -1099,108 +1285,3 @@ class MeaningPopupManager:
                 popup.destroy()
             except tk.TclError:
                 pass
-
-    # -----------------------------------------------------------------------
-    # Phase 2: Floating Quick-Search Pill (main thread only)
-    # -----------------------------------------------------------------------
-    def _ensure_float_window(self) -> None:
-        if self._float_win is not None and self._float_win.winfo_exists():
-            return
-
-        win = tk.Toplevel(self.root)
-        win.withdraw()
-        win.overrideredirect(True)
-        win.attributes("-topmost", True)
-        win.configure(bg=BORDER_COLOR)
-
-        inner = tk.Frame(win, bg=BG_CARD)
-        inner.pack(fill="both", expand=True, padx=1, pady=1)
-
-        lbl = tk.Label(
-            inner,
-            text="Explain",
-            bg=BG_CARD,
-            fg=TEXT_PRIMARY,
-            font=("Segoe UI", 9, "bold"),
-            padx=11,
-            pady=5,
-            cursor="hand2",
-        )
-        lbl.pack()
-
-        def _on_enter(_e: tk.Event) -> None:
-            if self._float_request is not None:
-                lbl.config(bg=BG_PIN_ACTIVE, fg="#FFFFFF")
-
-        def _on_leave(_e: tk.Event) -> None:
-            lbl.config(bg=BG_CARD, fg=TEXT_PRIMARY)
-
-        def _on_click(_e: tk.Event) -> None:
-            request = self._float_request
-            if request is None:
-                return
-            x, y = self._float_pos
-            self._hide_float_button()
-            if self._on_float_click:
-                self._on_float_click(request, x, y)
-
-        lbl.bind("<Enter>", _on_enter)
-        lbl.bind("<Leave>", _on_leave)
-        lbl.bind("<Button-1>", _on_click)
-
-        self._float_win = win
-        self._float_label = lbl
-        _make_non_activating_toolwindow(win)
-        _apply_win11_rounded_corners(win)
-
-    def _show_float_button(self, request: SelectionRequest, x: int, y: int) -> None:
-        self._ensure_float_window()
-        if not self._float_win or not self._float_label:
-            return
-
-        if self._float_after_id is not None:
-            try:
-                self.root.after_cancel(self._float_after_id)
-            except Exception:
-                pass
-            self._float_after_id = None
-
-        self._float_request = request
-        self._float_pos = (x, y)
-        self._float_label.config(bg=BG_CARD, fg=TEXT_PRIMARY)
-
-        self._float_win.update_idletasks()
-        w = max(72, self._float_win.winfo_reqwidth())
-        h = max(28, self._float_win.winfo_reqheight())
-        left, top, right, bottom = _get_work_area_for_point(x, y)
-
-        # Place slightly above-right of the cursor (or flip below if near top edge)
-        pos_x = x + 10
-        pos_y = y - h - 10
-        if pos_x + w > right - 8:
-            pos_x = max(left + 8, x - w - 10)
-        if pos_y < top + 8:
-            pos_y = min(bottom - h - 8, y + 18)
-
-        self._float_win.geometry(f"{w}x{h}+{pos_x}+{pos_y}")
-
-        # Ensure WS_EX_NOACTIVATE is set before showing so browser/PDF keeps focus
-        _make_non_activating_toolwindow(self._float_win)
-        hwnd = _user32.GetAncestor(self._float_win.winfo_id(), 2) or self._float_win.winfo_id()
-        self._float_win.deiconify()
-        _user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
-        self._float_win.lift()
-
-        self._float_after_id = self.root.after(self._float_timeout_ms, self._hide_float_button)
-
-    def _hide_float_button(self) -> None:
-        self._float_request = None
-        if self._float_after_id is not None:
-            try:
-                self.root.after_cancel(self._float_after_id)
-            except Exception:
-                pass
-            self._float_after_id = None
-
-        if self._float_win is not None and self._float_win.winfo_exists():
-            self._float_win.withdraw()

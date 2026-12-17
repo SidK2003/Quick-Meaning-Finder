@@ -24,8 +24,24 @@ try {
     & $Python -c 'import sys; from src.app_icon import load_app_icon; load_app_icon().save(sys.argv[1])' $Icon
     if ($LASTEXITCODE -ne 0) { throw "Could not create the application icon." }
 
+    $Version = & $Python -c 'from src import __version__; print(__version__)'
+    if ($LASTEXITCODE -ne 0) { throw "Could not determine app version." }
+    $VersionParts = (($Version -split '-')[0] -replace '\.', ',') + ',0'
+    $VersionFile = Join-Path $PWD '.cache/pyinstaller/version.txt'
+    @"
+VSVersionInfo(
+  ffi=FixedFileInfo(filevers=($VersionParts), prodvers=($VersionParts),
+                    mask=63, flags=0, OS=0x40004, fileType=1, subtype=0, date=(0, 0)),
+  kids=[StringFileInfo([StringTable('040904b0', [
+    StringStruct('ProductName', 'Quick Meaning Finder'),
+    StringStruct('FileDescription', 'Quick Meaning Finder'),
+    StringStruct('ProductVersion', '$Version'),
+    StringStruct('FileVersion', '$Version')
+  ])]), VarFileInfo([VarStruct('Translation', [1033, 1200])])])
+"@ | Set-Content -LiteralPath $VersionFile -Encoding ASCII
+
     & $Python -m PyInstaller --noconfirm --clean --onefile --windowed `
-        --name installQMF --icon $Icon --paths . `
+        --name installQMF --version-file $VersionFile --icon $Icon --paths . `
         --add-data "$DictionaryAssets;assets/wordnet" `
         --add-data "$Engines;assets" `
         --add-data "$IconArtwork;assets" `

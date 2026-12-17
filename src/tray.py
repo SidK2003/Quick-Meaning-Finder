@@ -95,11 +95,17 @@ class TrayController:
         ai_enabled: Callable[[], bool] = lambda: True,
         on_setup_ai: Callable[[], None] | None = None,
         on_disable_ai: Callable[[], None] | None = None,
+        get_language: Callable[[], str] = lambda: "English",
+        on_language: Callable[[], None] | None = None,
+        on_check_updates: Callable[[], None] | None = None,
     ) -> None:
         self._is_auto_float_enabled = is_auto_float_enabled
         self._on_select_float_button = on_select_float_button
         self._on_select_instant_explain = on_select_instant_explain
         self._on_select_paused = on_select_paused
+        self._get_language = get_language
+        self._on_language = on_language
+        self._on_check_updates = on_check_updates
         self._get_gpus = get_gpus
         self._get_selected_gpu = get_selected_gpu
         self._on_select_mode = on_select_mode
@@ -150,6 +156,10 @@ class TrayController:
                 lambda: self._on_setup_ai(),
                 enabled=lambda _item: self._get_model_switch_status() is None,
                 visible=lambda _item: self._on_setup_ai is not None,
+            ),
+            pystray.MenuItem(
+                lambda _item: f"Explanation Language ({self._get_language()})...",
+                self._on_language,
             ),
             pystray.MenuItem(
                 lambda _item: self._get_model_switch_status() or "Change AI Model",
@@ -220,6 +230,7 @@ class TrayController:
                 self._handle_open_settings,
             ),
             pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Check for Updates...", self._on_check_updates),
             pystray.MenuItem("Copy Diagnostics", self._on_copy_diagnostics),
             pystray.MenuItem(f"Version {__version__}", None, enabled=False),
             pystray.MenuItem("Exit", self._handle_exit),

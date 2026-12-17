@@ -15,6 +15,13 @@ INSTALL_KEY = r"Software\QuickMeaningFinder"
 INSTALL_VALUE = "InstallFolder"
 
 
+def installed_executable(folder: Path) -> Path:
+    """Keep pre-1.6 shortcuts and Run entries pointing to the same executable."""
+    current = folder / EXECUTABLE_NAME
+    legacy = folder / "QuickMeaningFinder.exe"
+    return legacy if not current.exists() and legacy.is_file() else current
+
+
 def installed_folder() -> Path | None:
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, INSTALL_KEY) as key:

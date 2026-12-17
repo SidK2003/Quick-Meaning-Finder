@@ -206,7 +206,7 @@ class LlamaServerManager:
         self.config.log_path.parent.mkdir(parents=True, exist_ok=True)
         self._log_file = open(self.config.log_path, "w", encoding="utf-8", errors="replace")
 
-        # Keep flags lean: single slot (-np 1), compact context (-c 2048),
+        # Keep flags lean: single slot (-np 1), configurable context,
         # prompt caching on, web UI off, and reasoning/thinking disabled by default.
         cmd = [
             str(self.config.server_exe),

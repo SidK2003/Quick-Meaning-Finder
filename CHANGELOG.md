@@ -1,5 +1,25 @@
 # Changelog
 
+## v1.6.5
+
+Choose the language of your first explanation, keep several passages open and update QMF without uninstalling it.
+
+### Install or update on Windows x64
+
+Download **installQMF.exe** from the release assets and run it. If you already use v1.5.0 or v1.6.0-beta.1, save open explanations first. Confirm the update to restart QMF in place. Your models, saved terms and preferences stay in place. Choose **Check for Updates** in the tray to check GitHub for future stable releases.
+
+### What's new since v1.5.0
+
+- **Explanation languages (#4)** — Search 100 languages by English or native name. Use the arrow keys and Enter to choose one. New lookups and follow-ups use your choice. You can ask for a different language for one reply.
+- **Multiple popups (#5)** — Pin up to three explanations and keep using a fourth popup for new selections. Each has its own follow-up history. AI requests run one at a time.
+- **Readable answers (#6)** — AI prompts ask for everyday words first, followed by brief definitions where useful. Bold, italics, bullets and headings display while answers stream. Copy and Save keep plain text.
+- **GPU support (#3)** — Switch between CPU and a compatible GPU from the tray. Vulkan support for AMD and Intel is bundled. NVIDIA uses CUDA. Beta testing confirmed the RX 9070 XT and RX 6800.
+- **Longer replies** — The default context is 4,096 tokens. Initial answers and follow-ups get 480 tokens each, with one longer retry when space permits. The model unloads after four idle minutes by default.
+
+The offline dictionary is English only. Other languages require local AI, and quality varies by model and language. This release supports one default language at a time and does not automatically color-code translations.
+
+[Setup and usage guide](README.md)
+
 ## v1.6.0-beta.1
 
 This Windows x64 beta adds GPU support for compatible AMD and Intel devices. Local testing covered an integrated AMD Radeon GPU, an NVIDIA RTX 4070 SUPER and CPU mode. Dedicated Radeon and Intel testing is still needed.

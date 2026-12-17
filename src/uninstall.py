@@ -13,7 +13,7 @@ from scripts.download_llm import MODEL_PRESETS
 from scripts.stop_app import stop_bundled_server
 
 from .autostart import set_autostart
-from .install_location import EXECUTABLE_NAME, UNINSTALLER_NAME, forget_install_folder, installed_folder, remove_desktop_shortcuts
+from .install_location import installed_executable, UNINSTALLER_NAME, forget_install_folder, installed_folder, remove_desktop_shortcuts
 from .single_instance import SingleInstanceLock
 
 
@@ -38,7 +38,7 @@ def _remove_app_files(root: Path) -> None:
     owned_files = [_managed_path(root, name) for name in files]
     runtime = _managed_path(root, "runtime/llama")
     temporary = _managed_path(root, ".cache/tmp")
-    executable = _managed_path(root, EXECUTABLE_NAME)
+    executable = _managed_path(root, installed_executable(root).name)
     parents = [_managed_path(root, name) for name in ("data", "models", "runtime", ".cache")]
 
     if runtime.is_dir():
@@ -137,13 +137,14 @@ def main() -> int:
     try:
         if not lock.acquire_after_shutdown():
             raise OSError("Choose Exit from the Quick Meaning Finder tray menu, then run Uninstall.exe again.")
+        app_file = installed_executable(root)
         _remove_app_files(root)
         forget_install_folder(root)
 
         remaining = []
         for label, cleanup in (
-            ("Windows startup entry", lambda: set_autostart(False, executable=folder / EXECUTABLE_NAME)),
-            ("Desktop shortcut", lambda: remove_desktop_shortcuts(root / EXECUTABLE_NAME)),
+            ("Windows startup entry", lambda: set_autostart(False, executable=folder / app_file.name)),
+            ("Desktop shortcut", lambda: remove_desktop_shortcuts(app_file)),
             (UNINSTALLER_NAME, lambda: _remove_uninstaller_on_exit(root, uninstaller)),
         ):
             try:
