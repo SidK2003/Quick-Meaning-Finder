@@ -170,6 +170,28 @@ class LookupTests(unittest.TestCase):
         self.assertEqual(self.app.cache.count(), 0)
         self.app.popup.post_error.assert_called_once()
 
+    def test_quick_ask_retains_question_and_skips_lookup_cache(self):
+        self.app.cache.put(self.term, self.cache_model(), "Old explanation")
+        with patch("src.main.lookup_definition") as dictionary:
+            self.lookup(stream("Technology", "stop"), follow_up=("", "What field?"), initial_question="What field?")
+            dictionary.assert_not_called()
+        messages = json.loads(self.conn.request.call_args.kwargs["body"])["messages"]
+        self.assertEqual([m["role"] for m in messages], ["system", "user"])
+        self.assertIn(self.term, messages[1]["content"])
+        self.assertTrue(messages[1]["content"].endswith("What field?"))
+        self.assertEqual(self.app.cache.get(self.term, self.cache_model()), "Old explanation")
+        self.lookup(stream("IT", "stop"), follow_up=("Technology", "Abbreviation?"), initial_question="What field?")
+        later = json.loads(self.conn.request.call_args.kwargs["body"])["messages"]
+        self.assertEqual(later[:2], messages)
+        self.assertEqual([m["content"] for m in later[2:]], ["Technology", "Abbreviation?"])
+
+    def test_quick_ask_warms_server_without_inference(self):
+        self.app._is_shutting_down = False
+        self.app._switch_cancel = threading.Event()
+        self.app._warm_model()
+        self.app.server.ensure_running.assert_called_once_with(cancelled=self.app._switch_cancel)
+        self.conn.request.assert_not_called()
+
     def test_follow_up_retry_respects_remaining_context(self):
         self.app.config.context_size = 200 + 600 + 1
         self.lookup(stream("Partial", "length"), stream("Done", "stop"), follow_up=("Answer", "Why?"))
@@ -196,14 +218,25 @@ class LookupTests(unittest.TestCase):
                 self.assertEqual(self.app.cache.count(), 0)
 
     def test_long_passages_use_the_entire_text_for_generation_and_cache(self):
-        prefix = "The board discussed the deadline. " * 15
+        prefix = "The board discussed the deadline. " * 60
         for ending in ("Monday", "Friday"):
             self.term = prefix + ending
             self.lookup(stream(ending, "stop"))
             messages = json.loads(self.conn.request.call_args.kwargs["body"])["messages"]
-            self.assertIn(self.term, messages[-1]["content"])
+            content = messages[-1]["content"]
+            self.assertIn(self.term, content)
+            self.assertIn("3 to 5 short sentences", content.split(self.term)[1])
+            self.assertNotIn("bullets", messages[0]["content"])
             self.assertEqual(self.app.cache.get(self.term, self.cache_model()), ending)
         self.assertEqual(self.app.cache.count(), 2)
+
+    def test_long_selection_follow_up_uses_source_without_summary_request(self):
+        self.term = "The room will close for repairs. " * 60 + 'The notice says "April 8".'
+        self.lookup(stream("April 8", "stop"), follow_up=("Repairs are planned.", "When?"))
+        messages = json.loads(self.conn.request.call_args.kwargs["body"])["messages"]
+        self.assertEqual(messages[1]["content"], "Highlighted quote: " + json.dumps(self.term))
+        self.assertEqual(messages[-1]["content"], "When?")
+        self.assertNotIn("neutral summary", messages[0]["content"])
 
     def test_oversized_selection_is_rejected_before_generation(self):
         self.app.client._count_prompt_tokens.return_value = self.app.config.context_size - 100

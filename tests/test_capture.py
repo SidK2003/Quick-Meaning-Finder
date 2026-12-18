@@ -262,6 +262,38 @@ class CaptureTests(unittest.TestCase):
         app._start_lookup.assert_called_once_with("fresh text", 12, 34, "fresh text")
         self.finish.assert_called_once_with(self.backup, 8, 300)
 
+    def test_ask_hotkey_conflict_does_not_disable_explain(self):
+        from src import hotkey
+        listener = hotkey.GlobalHotkeyListener("Ctrl+Shift+Space", Mock(), Mock(),
+                                               ask_hotkey=("Ctrl+Alt+Space", Mock()))
+        with patch.object(hotkey, "user32") as windows:
+            windows.RegisterHotKey.side_effect = [True, False]
+            windows.GetMessageW.return_value = 0
+            listener._run_loop()
+            self.assertFalse(listener._ask_registered)
+            self.assertIsNone(listener._register_error)
+            windows.UnregisterHotKey.assert_called_once_with(None, listener.HOTKEY_ID)
+
+    def test_ask_button_and_shortcut_warm_during_capture_without_explaining(self):
+        for shortcut in (True, False):
+            app = self.make_app()
+            app._ai_action = Mock(return_value=None)
+            app.popup.ask_from_active.return_value = False
+            app._open_ask = Mock()
+            self.uia.return_value = "a short selection"
+            with patch.object(main.threading, "Thread") as thread:
+                if shortcut:
+                    app._auto_float_enabled = False
+                    app._on_ask_hotkey(100)
+                else:
+                    app._on_selection_candidate(12, 34, 100)
+                    app._on_float_button_clicked(app._capture_request, 12, 34, True)
+                self.assertEqual(thread.call_args_list[0].kwargs["target"], app._warm_model)
+                capture = thread.call_args.kwargs
+            capture["target"](*capture["args"])
+            app._open_ask.assert_called_once()
+            app._start_lookup.assert_not_called()
+
     def test_dismissed_button_does_not_trigger_capture(self):
         app = self.make_app()
         app._on_selection_candidate(12, 34, 100)

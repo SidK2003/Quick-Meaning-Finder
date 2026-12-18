@@ -15,6 +15,7 @@
   "explanation_language": "en",
   "idle_unload_seconds": 240,
   "hotkey": "Ctrl+Shift+Space",
+  "ask_hotkey": "Ctrl+Alt+Space",
   "auto_float_button": true,
   "instant_explain_mode": false,
   "float_button_timeout_ms": 3500,

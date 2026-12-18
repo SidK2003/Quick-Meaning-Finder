@@ -158,6 +158,7 @@ class QuickMeaningApp:
             hotkey_str=self.config.hotkey,
             callback=self._on_hotkey_triggered,
             on_key_down=self.popup.post_dismiss_on_key,
+            ask_hotkey=self._ask_shortcut(),
             additional_hotkey=(INSTANT_EXPLAIN_HOTKEY, self._toggle_instant_explain),
         )
         self.mouse_monitor = MouseSelectionMonitor(
@@ -186,7 +187,6 @@ class QuickMeaningApp:
                 get_cache_size=lambda: self.cache.size_bytes() if self.cache else 0,
                 get_cache_count=lambda: self.cache.count() if self.cache else 0,
                 on_clear_cache=self._clear_cache,
-                on_copy_diagnostics=self._copy_diagnostics,
                 on_open_settings=self._open_user_settings,
                 on_exit=self.shutdown,
                 get_language=lambda: language_name(self.config.explanation_language),
@@ -224,7 +224,7 @@ class QuickMeaningApp:
             f"(IBEAM filter={'ON' if self.config.require_ibeam_cursor else 'OFF'})"
         )
         print(
-            f"  Instant Explain    : {'ON (direct popup)' if self._instant_explain_enabled else 'OFF (floating Explain button)'}"
+            f"  Instant Explain    : {'ON (direct popup)' if self._instant_explain_enabled else 'OFF (manual lookup)'}"
         )
         print(
             f"  Manual Hotkey     : {self.config.hotkey if hotkey_active else 'DISABLED (conflict)'}"
@@ -450,6 +450,7 @@ class QuickMeaningApp:
             self._gpu_fallback_notice = None
             if candidate.ai_enabled and (not self._gpus or (candidate.gpu_layers and self._selected_gpu() is None)):
                 self._gpus = detect_gpus()
+        self.hotkey_listener.set_ask_hotkey(self._ask_shortcut())
         self._refresh_tray()
 
     def _disable_ai(self) -> None:
@@ -520,15 +521,6 @@ class QuickMeaningApp:
                 )
             else:
                 self.tray.notify("Windows Auto-Start disabled.")
-
-    def _copy_diagnostics(self) -> None:
-        # Only the Tk thread may write to the clipboard.
-        def copy() -> None:
-            text = diagnostics.report(replace(self.config), self._gpus, self._selected_gpu(),
-                                      self.server.is_running(), self.server.gpu_verified)
-            self.popup.post_copy_diagnostics(text, self.tray.notify)
-
-        threading.Thread(target=copy, daemon=True, name="CopyDiagnostics").start()
 
     def _clear_cache(self) -> None:
         if self.cache is not None:
@@ -621,7 +613,34 @@ class QuickMeaningApp:
         if self._auto_float_enabled and not self.popup.setup_open:
             self._start_capture(hwnd, x, y, automatic=True)
 
-    def _on_float_button_clicked(self, request: SelectionRequest, x: int, y: int) -> None:
+    def _ask_shortcut(self):
+        return (self.config.ask_hotkey, self._on_ask_hotkey) if self.config.ai_enabled else None
+
+    def _warm_model(self) -> None:
+        # Independent of the card request so submitting mid-load never restarts the server.
+        try:
+            with self._generation_lock, self._model_lock:
+                if not self._is_shutting_down and not self._ai_action():
+                    with self.server.use():
+                        self.server.ensure_running(cancelled=self._switch_cancel)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+            # Submission uses the regular startup recovery and CPU fallback path.
+            print(f"[ask] Warm-up failed: {error}")
+
+    def _on_ask_hotkey(self, hwnd: int) -> None:
+        if self.popup.setup_open or self._ai_action():
+            return
+        x, y = get_cursor_pos()
+        if self.popup.ask_from_active(hwnd, self._open_ask):
+            threading.Thread(target=self._warm_model, daemon=True).start()
+        else:
+            self._start_capture(hwnd, x, y, automatic=False, ask=True)
+
+    def _open_ask(self, term: str, x: int, y: int, original: str) -> None:
+        req_id, _ = self._next_request()
+        self.popup.post_open_card(req_id, term, x, y, "", original, self.config.explanation_language, ask=True)
+
+    def _on_float_button_clicked(self, request: SelectionRequest, x: int, y: int, ask: bool = False) -> None:
         with self._capture_lock:
             if (
                 request is not self._capture_request or request.started
@@ -629,7 +648,7 @@ class QuickMeaningApp:
                 or self._instant_explain_enabled or not request.still_current()
             ):
                 return
-            self._launch_capture(request, x, y, automatic=True)
+            self._launch_capture(request, x, y, automatic=True, ask=ask)
 
     def _on_hotkey_triggered(self, hwnd: int) -> None:
         if self.popup.setup_open or self.popup.post_dismiss_on_input():
@@ -637,7 +656,7 @@ class QuickMeaningApp:
         x, y = get_cursor_pos()
         self._start_capture(hwnd, x, y, automatic=False)
 
-    def _start_capture(self, hwnd: int, x: int, y: int, *, automatic: bool) -> None:
+    def _start_capture(self, hwnd: int, x: int, y: int, *, automatic: bool, ask: bool = False) -> None:
         request = selection_request(hwnd, self.config.excluded_processes)
         if request is None:
             return
@@ -654,17 +673,19 @@ class QuickMeaningApp:
                 self.popup.post_show_float_button(request, x, y)
             else:
                 self.popup.post_hide_float_button()
-                self._launch_capture(request, x, y, automatic)
+                self._launch_capture(request, x, y, automatic, ask)
 
-    def _launch_capture(self, request: SelectionRequest, x: int, y: int, automatic: bool) -> None:
+    def _launch_capture(self, request: SelectionRequest, x: int, y: int, automatic: bool, ask: bool = False) -> None:
         """Start capture while the caller holds the request lock."""
         request.started = True
+        if ask:
+            threading.Thread(target=self._warm_model, daemon=True).start()
         threading.Thread(
-            target=self._capture_selection, args=(request, x, y, automatic),
+            target=self._capture_selection, args=(request, x, y, automatic, ask),
             name="SelectionCapture", daemon=True,
         ).start()
 
-    def _capture_selection(self, request: SelectionRequest, x: int, y: int, automatic: bool) -> None:
+    def _capture_selection(self, request: SelectionRequest, x: int, y: int, automatic: bool, ask: bool = False) -> None:
         selection, reason = capture_selected_text(
             self.config.excluded_processes, request=request,
             clipboard_hwnd=self.popup.clipboard_hwnd,
@@ -680,6 +701,9 @@ class QuickMeaningApp:
             if automatic and not self._auto_float_enabled:
                 return
             if automatic and self._instant_explain_enabled and not is_meaningful_selection(selection.lookup_text):
+                return
+            if ask:
+                self._open_ask(selection.lookup_text, x, y, selection.original_text)
                 return
             self._start_lookup(selection.lookup_text, x, y, selection.original_text)
 
@@ -699,6 +723,7 @@ class QuickMeaningApp:
 
     def _handle_follow_up(
         self, req_id: int, term: str, answer: str, question: str, history: FollowUpHistory, language: str,
+        initial_question: str = "",
     ) -> int | None:
         if self._ai_action():
             self._request_ai_setup()
@@ -707,7 +732,8 @@ class QuickMeaningApp:
         threading.Thread(
             target=self._run_stream_worker,
             args=(request_id, term, cancel_event),
-            kwargs={"follow_up": (answer, question), "history": history, "language": language},
+            kwargs={"follow_up": (answer, question), "initial_question": initial_question,
+                    "history": history, "language": language},
             daemon=True,
         ).start()
         return request_id
@@ -733,6 +759,7 @@ class QuickMeaningApp:
         retry_with_ai: bool = False,
         follow_up: tuple[str, str] | None = None,
         history: FollowUpHistory = (),
+        initial_question: str = "",
     ) -> None:
         """Check the dictionary and AI cache before starting the local model."""
         try:
@@ -818,7 +845,8 @@ class QuickMeaningApp:
                 else:
                     answer, question = follow_up
                     tokens = self.client.stream_follow_up(
-                        term, answer, question, cancel_event, history=history, language=language, on_retry=restart_reply,
+                        term, answer, question, cancel_event, initial_question=initial_question,
+                        history=history, language=language, on_retry=restart_reply,
                     )
                 for token in tokens:
                     if cancel_event.is_set():
@@ -848,7 +876,7 @@ class QuickMeaningApp:
                 self.popup.post_error(req_id, str(err))
         except Exception as err:
             if not cancel_event.is_set():
-                action = "answer the follow-up" if follow_up is not None else "generate an explanation"
+                action = "answer the question" if follow_up is not None else "generate an explanation"
                 self.popup.post_error(req_id, f"Could not {action}:\n{err}")
 
 

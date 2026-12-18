@@ -72,6 +72,7 @@ class AppConfig:
     explanation_language: str = "en"
     idle_unload_seconds: int = 240
 
+    ask_hotkey: str = "Ctrl+Alt+Space"
     hotkey: str = "Ctrl+Shift+Space"
     auto_float_button: bool = True
     instant_explain_mode: bool = False
@@ -187,6 +188,7 @@ def load_config(defaults: dict | None = None, *, prepare_environment: bool = Tru
         cfg.context_size = int(merged_data["context_size"])
     if "idle_unload_seconds" in merged_data:
         cfg.idle_unload_seconds = max(0, int(merged_data["idle_unload_seconds"]))
+    cfg.ask_hotkey = str(merged_data.get("ask_hotkey", cfg.ask_hotkey))
     if "hotkey" in merged_data:
         cfg.hotkey = str(merged_data["hotkey"])
     if "auto_float_button" in merged_data:
@@ -252,6 +254,7 @@ def save_user_config(cfg: AppConfig, *, root: Path = APP_ROOT) -> Path:
         "context_size": cfg.context_size,
         "explanation_language": cfg.explanation_language,
         "idle_unload_seconds": cfg.idle_unload_seconds,
+        "ask_hotkey": cfg.ask_hotkey,
         "hotkey": cfg.hotkey,
         "auto_float_button": cfg.auto_float_button,
         "instant_explain_mode": cfg.instant_explain_mode,

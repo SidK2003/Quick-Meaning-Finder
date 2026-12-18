@@ -152,23 +152,23 @@ def run_first_setup(
         browse_button.grid(row=1, column=1)
         controls.append(browse_button)
 
-    modes = ttk.LabelFrame(installation, text="How would you like to get explanations?", padding=(12, 8))
+    modes = ttk.LabelFrame(installation, text="How would you like to use QMF?", padding=(12, 8))
     modes.grid(sticky="ew", pady=(10, 12))
     mode = tk.StringVar(window, "hotkey")
     if config.auto_float_button:
         mode.set("instant" if config.instant_explain_mode else "button")
     hotkey = " + ".join(key.strip() for key in config.hotkey.split("+"))
     for value, label in (
-        ("button", "Floating button · Select text and click the floating button"),
+        ("button", "Floating buttons · Explain or Ask (Ask requires local AI)"),
         ("instant", "Instant explain · Automatically explain text when selected"),
-        ("hotkey", f"Keyboard shortcut · Select text and press {hotkey}"),
+        ("hotkey", f"Keyboard only · Select text and press {hotkey} to explain"),
     ):
         choice = ttk.Radiobutton(modes, text=label, value=value, variable=mode)
         choice.grid(sticky="w", pady=2)
         controls.append(choice)
     ttk.Label(
         modes,
-        text="The keyboard shortcut works in all modes. You can switch modes anytime from the system tray.",
+        text=f"Shortcuts work in all modes. With local AI, press {config.ask_hotkey} to ask about selected text.",
         wraplength=text_wrap,
         style="SetupHint.TLabel",
     ).grid(sticky="w", pady=(5, 0))

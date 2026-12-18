@@ -4,11 +4,13 @@
 
 Highlight a word, phrase or passage in a PDF, browser or document. Get a plain-language explanation, ask a follow-up or pin it while you keep reading. Lookups run locally on Windows.
 
+**New in 1.7.0 · [Quick Ask](#quick-ask)** — Highlight text and press `Ctrl+Alt+Space` to ask a question, translate a message or rewrite a sentence.
+
 [**Download for Windows**](https://github.com/SidK2003/Quick-Meaning-Finder/releases/latest/download/installQMF.exe) · [Stable release notes](https://github.com/SidK2003/Quick-Meaning-Finder/releases/latest) · [Update QMF](#updating-qmf)
 
 ![Quick Meaning Finder demo](assets/workingdemo.gif)
 
-After setup, lookups work offline. For English explanations, the app checks the whole selection against the built-in English dictionary, then checks for a saved AI answer from the configured model. It loads the local model only when it needs a fresh AI answer. The model unloads after 240 seconds of inactivity by default.
+After setup, lookups work offline. For English explanations, **Explain** checks the built-in dictionary and cached AI answers before loading the local model. **Ask** starts loading the model as soon as you click it. The model unloads after 240 seconds of inactivity by default.
 
 ## Setup
 
@@ -33,7 +35,9 @@ If setup reports a missing Windows library, use the link in the setup window to 
 
 ### Updating QMF
 
-**No uninstall is needed.** To upgrade a registered installation from 1.5.0 or the 1.6 beta, save any open explanations and run the new installer. Confirm the update to close and restart QMF in place. It keeps your models, Saved Terms, compatible cache entries and preferences. If you upgraded from 1.5.0, the launcher keeps its original name, QuickMeaningFinder.exe, so shortcuts still work.
+**No uninstall is needed.** To upgrade a registered installation from 1.5.0 or 1.6.x, save any open explanations and run the new installer. Confirm the update to close and restart QMF in place. It keeps your models, Saved Terms, compatible cache entries and preferences. If you upgraded from 1.5.0, the launcher keeps its original name, QuickMeaningFinder.exe, so shortcuts still work.
+
+The installer supports upgrades in place. It cannot install an older version over a newer one.
 
 In 1.6.5 and later, **Check for Updates** in the tray checks GitHub for a newer stable release when you click it. Choose whether to open the release page. Download and run the installer yourself. QMF does not check in the background.
 
@@ -61,11 +65,20 @@ For a second language, try asking **Follow Up** to “Explain that in Spanish.�
 
 ### Selection and shortcuts
 
-- With **Show Explain Button on Text Selection**, highlight text and click **Explain**.
+- With **Show Buttons on Text Selection**, highlight text and choose **Explain** for a meaning or **Ask** for a question or task. Dictionary-only mode shows just **Explain**.
 - In **Explain Automatically on Text Selection**, selecting text opens the popup automatically. Selections longer than 400 characters are skipped to avoid accidental lookups.
-- Choose **Explain Using Keyboard Shortcut Only** to turn off both mouse triggers. Press `Ctrl+Shift+Space` to look up selected text in any mode.
+- Choose **Use Keyboard Shortcuts Only** to turn off both mouse triggers. In any mode, press `Ctrl+Shift+Space` to explain or `Ctrl+Alt+Space` to ask with local AI.
 - The **Explain** button and hotkey use the full selection. If the AI needs more room to explain it, QMF asks you to select a shorter passage.
+- For long selections (1,500 characters or more after extra whitespace is removed), QMF asks the AI for a short summary in everyday words. Use **Follow Up** to ask about details from the original text, including points the summary skipped.
 - Press `Ctrl+Alt+Shift+Space` to toggle **Explain Automatically on Text Selection**.
+
+### Quick Ask
+
+Highlight a passage and click **Ask** or press **Ctrl+Alt+Space**. QMF starts loading the local model while you type. The popup previews up to two lines and uses the full selection as context. Press **Enter** to send a request of up to 400 characters or **Esc** to close. If the selection and request exceed the model's context, select a shorter passage.
+
+Try “Why is this word used here?”, “Translate into Spanish” or “Rewrite this more politely”. Answers use your explanation language unless you request another.
+
+After you send the first question, the input stays focused. You can draft your next question while the first reply streams. **Send** becomes available when the reply finishes. You can ask up to four follow-ups. **Retry with AI** starts over with the original question. **Save** keeps the selection, question, answer and completed follow-ups. Quick Ask skips the dictionary and explanation cache.
 
 ### Languages and popups
 
@@ -85,14 +98,13 @@ For a second language, try asking **Follow Up** to “Explain that in Spanish.�
 - **AI Model** shows the current file. Choose **Setup AI** to configure local AI. If you move the file, choose **Locate model**. **Disable AI** keeps English dictionary lookups and matching cached answers available. Select English in **Explanation Language** for dictionary-only use.
 - Choose **AI Processing Mode (CPU/GPU)** to switch between CPU and an available GPU without restarting. QMF keeps the same model and loads it on the next AI request. On systems with only integrated graphics, CPU is the default. You can try a listed integrated GPU at any time.
 - **Change AI Model** lists GGUFs in the app’s `models` folder and files you’ve set up elsewhere. Choose **Locate** to reconnect a moved file or **Add Model** to browse for another file or download a missing preset. Presets already in the folder appear grayed out. Files you picked yourself are marked **(manually added)**.
-- **Copy Diagnostics** copies technical details and the last recorded engine error for troubleshooting. You decide whether to share them. It excludes file paths, custom model filenames, selections and AI replies.
 - To quit, choose **Exit** from the tray menu or run `end.bat`.
 
 Both the mouse trigger and the shortcut skip apps in `excluded_processes` and exclusive fullscreen Direct3D games.
 
 ## Settings
 
-Choose **Advanced Settings (Restart Required)** to open `data/config.json` to change the hotkey, excluded apps, or idle timeout. After saving manual edits, choose **Exit** from the tray menu and relaunch Quick Meaning Finder to apply them. The model unloads after 240 seconds of inactivity by default in both CPU and GPU modes. The tray menu also lets you clear the cache, unload the model, switch between CPU and GPU when available, and enable **Start with Windows**.
+Choose **Advanced Settings (Restart Required)** to open `data/config.json` to change the shortcuts (`hotkey` and `ask_hotkey`), excluded apps, or idle timeout. After saving manual edits, choose **Exit** from the tray menu and relaunch Quick Meaning Finder to apply them. The model unloads after 240 seconds of inactivity by default in both CPU and GPU modes. The tray menu also lets you clear the cache, unload the model, switch between CPU and GPU when available, and enable **Start with Windows**.
 
 QMF stores the active model in `model_path` and remembers previously configured files in `known_models`. The tray updates `ai_enabled` when you enable or disable AI. The `ai_hint_seen` setting records whether QMF has shown the first dictionary-miss explanation. [Example configuration](config.example.json)
 
@@ -119,7 +131,7 @@ The dictionary uses Open English WordNet 2025 and Princeton WordNet. [Attributio
 
 ## Clipboard behavior
 
-In floating button mode, highlighting text only shows **Explain**. Click it to start the lookup. Instant Explain and the lookup hotkey start capture directly.
+In floating button mode, QMF captures text when you click **Explain** or **Ask**. Instant Explain and the keyboard shortcuts start capture directly.
 
 Quick Meaning Finder first tries to read the selection without using the clipboard. If the app requires Ctrl+C, Quick Meaning Finder tries to back up the current clipboard item in memory, sends Ctrl+C, and checks where the copy came from. It restores supported formats, including rich text, images and file lists, before looking up the text. A newer copy made after the read stays in place.
 

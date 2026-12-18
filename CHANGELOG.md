@@ -1,5 +1,24 @@
 # Changelog
 
+## v1.7.0
+
+**Quick Ask**
+
+Highlight text and choose **Ask** to ask a specific question, translate a message or rewrite a sentence. QMF loads the model while you type and waits for your request before generating a reply. Choose **Explain** for the usual explanation.
+
+### What's new since v1.6.5
+
+- Press `Ctrl+Alt+Space` to open Ask with the current selection. `Ctrl+Shift+Space` still opens Explain. Ask requires local AI.
+- Review a two-line preview and ask about the full passage. Draft your next question while the first answer streams. Send up to four follow-ups.
+- Pin a conversation to keep reading. Save keeps the original highlight, question, answer and completed follow-ups. Retry starts over with the original question.
+- Explain now requests a short summary in everyday language for selections of 1,500 characters or more. The model's context limit still applies.
+- Fixed a scrolling glitch that could make the popup jump to the top while an answer streamed.
+- Renamed the tray options to **Show Buttons on Text Selection** and **Use Keyboard Shortcuts Only**. Removed **Copy Diagnostics**.
+
+### Install or update on Windows 10 or 11 (x64)
+
+Download [installQMF.exe](https://github.com/SidK2003/Quick-Meaning-Finder/releases/download/v1.7.0/installQMF.exe) and run it. Save open cards before updating. QMF restarts in place and keeps your models, saved terms and preferences. If you already installed the 1.7.0 test build, you have the same features and can skip this update.
+
 ## v1.6.5
 
 Choose the language of your first explanation, keep several passages open and update QMF without uninstalling it.

@@ -79,7 +79,6 @@ class TrayController:
         get_cache_size: Callable[[], int],
         get_cache_count: Callable[[], int],
         on_clear_cache: Callable[[], None],
-        on_copy_diagnostics: Callable[[], None],
         on_open_settings: Callable[[], None],
         on_exit: Callable[[], None],
         is_autostart_enabled: Callable[[], bool] | None = None,
@@ -115,7 +114,6 @@ class TrayController:
         self._get_cache_size = get_cache_size
         self._get_cache_count = get_cache_count
         self._on_clear_cache = on_clear_cache
-        self._on_copy_diagnostics = on_copy_diagnostics
         self._on_open_settings = on_open_settings
         self._on_exit = on_exit
         self._get_known_models = get_known_models
@@ -174,7 +172,7 @@ class TrayController:
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(
-                'Show Explain Button on Text Selection',
+                'Show Buttons on Text Selection',
                 self._handle_select_float_button,
                 checked=lambda _item: self._is_auto_float_enabled()
                 and not self._is_instant_explain_enabled(),
@@ -188,7 +186,7 @@ class TrayController:
                 radio=True,
             ),
             pystray.MenuItem(
-                "Explain Using Keyboard Shortcut Only",
+                "Use Keyboard Shortcuts Only",
                 self._handle_select_paused,
                 checked=lambda _item: not self._is_auto_float_enabled(),
                 radio=True,
@@ -231,7 +229,6 @@ class TrayController:
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Check for Updates...", self._on_check_updates),
-            pystray.MenuItem("Copy Diagnostics", self._on_copy_diagnostics),
             pystray.MenuItem(f"Version {__version__}", None, enabled=False),
             pystray.MenuItem("Exit", self._handle_exit),
         )

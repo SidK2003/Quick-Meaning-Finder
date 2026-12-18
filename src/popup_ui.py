@@ -14,6 +14,7 @@ safely on the main thread every 20 ms via `root.after()`.
 
 import ctypes
 from ctypes import wintypes
+from os.path import commonprefix
 import queue
 import sqlite3
 import tkinter as tk
@@ -160,10 +161,10 @@ class MeaningPopupManager:
     def __init__(
         self,
         on_close_request: Callable[[int], None],
-        on_float_click: Callable[[SelectionRequest, int, int], None] | None = None,
+        on_float_click: Callable[[SelectionRequest, int, int, bool], None] | None = None,
         on_retry_request: Callable[[str, int, str], int | None] | None = None,
         float_timeout_ms: int = 3500,
-        on_follow_up: Callable[[int, str, str, str, FollowUpHistory, str], int | None] | None = None,
+        on_follow_up: Callable[[int, str, str, str, FollowUpHistory, str, str], int | None] | None = None,
         saved_terms: SavedTermsStore | None = None,
         ai_action: Callable[[], str | None] = lambda: None,
         on_setup_ai: Callable[[], None] | None = None,
@@ -213,8 +214,22 @@ class MeaningPopupManager:
     # -----------------------------------------------------------------------
     def post_open_card(
         self, request_id: int, term: str, x: int, y: int, status: str, original_text: str | None = None, language: str = "en",
+        *, ask: bool = False,
     ) -> None:
-        self._ui_queue.put(("open_card", request_id, term, x, y, status, original_text, language))
+        self._ui_queue.put(("open_card", request_id, term, x, y, status, original_text, language, ask))
+
+    def ask_from_active(self, hwnd: int, open_ask: Callable[[str, int, int, str], None]) -> bool:
+        card = self._active
+        if not card or hwnd != card._popup_hwnd or not card._current_term:
+            return False
+
+        def replace() -> None:
+            if card is self._active and not card._editing_follow_up:
+                open_ask(card._current_term, card._popup.winfo_x() - 14, card._popup.winfo_y() - 18,
+                         card._original_text)
+
+        self.post_callback(replace)
+        return True
 
     def post_status(self, request_id: int, status: str) -> None:
         self._ui_queue.put(("status", request_id, status))
@@ -247,9 +262,6 @@ class MeaningPopupManager:
 
     def post_ai_miss(self, request_id: int) -> None:
         self._ui_queue.put(("ai_miss", request_id))
-
-    def post_copy_diagnostics(self, text: str, notify: Callable[[str], None]) -> None:
-        self._ui_queue.put(("copy_diagnostics", text, notify))
 
     def post_setup_ai(self, open_setup: Callable[[], None]) -> None:
         self._ui_queue.put(("setup_ai", open_setup))
@@ -330,15 +342,6 @@ class MeaningPopupManager:
                     self.root.quit()
                     return
 
-                elif kind == "copy_diagnostics":
-                    _, text, notify = event
-                    try:
-                        self.root.clipboard_clear()
-                        self.root.clipboard_append(text)
-                        notify("Diagnostics copied. You can paste them into a bug report.")
-                    except tk.TclError:
-                        notify("Could not copy diagnostics. Try again.")
-
                 elif kind == "setup_ai":
                     # Continue servicing shutdown and tray events during wait_window.
                     self.root.after_idle(self._open_ai_setup, event[1])
@@ -370,8 +373,8 @@ class MeaningPopupManager:
                                 card._set_streaming(False)
 
                 elif kind == "open_card":
-                    _, req_id, term, x, y, status, original_text, language = event
-                    self._new_card(language)._open_card(req_id, term, x, y, status, original_text)
+                    _, req_id, term, x, y, status, original_text, language, ask = event
+                    self._new_card(language)._open_card(req_id, term, x, y, status, original_text, ask=ask)
 
                 elif kind == "notice":
                     _, req_id, title, message, x, y = event
@@ -419,40 +422,27 @@ class MeaningPopupManager:
         inner = tk.Frame(win, bg=BG_CARD)
         inner.pack(fill="both", expand=True, padx=1, pady=1)
 
-        lbl = tk.Label(
-            inner,
-            text="Explain",
-            bg=BG_CARD,
-            fg=TEXT_PRIMARY,
-            font=("Segoe UI", 9, "bold"),
-            padx=11,
-            pady=5,
-            cursor="hand2",
-        )
-        lbl.pack()
+        def button(text: str, ask: bool) -> tk.Label:
+            label = tk.Label(inner, text=text, bg=BG_CARD, fg=TEXT_PRIMARY,
+                             font=("Segoe UI", 9, "bold"), padx=11, pady=5, cursor="hand2")
 
-        def _on_enter(_e: tk.Event) -> None:
-            if self._float_request is not None:
-                lbl.config(bg=BG_PIN_ACTIVE, fg="#FFFFFF")
+            def click(_event: tk.Event) -> None:
+                request = self._float_request
+                x, y = self._float_pos
+                self._hide_float_button()
+                if request and self._on_float_click:
+                    self._on_float_click(request, x, y, ask)
 
-        def _on_leave(_e: tk.Event) -> None:
-            lbl.config(bg=BG_CARD, fg=TEXT_PRIMARY)
-
-        def _on_click(_e: tk.Event) -> None:
-            request = self._float_request
-            if request is None:
-                return
-            x, y = self._float_pos
-            self._hide_float_button()
-            if self._on_float_click:
-                self._on_float_click(request, x, y)
-
-        lbl.bind("<Enter>", _on_enter)
-        lbl.bind("<Leave>", _on_leave)
-        lbl.bind("<Button-1>", _on_click)
+            label.bind("<Enter>", lambda _: label.config(bg=BG_PIN_ACTIVE, fg="#FFFFFF"))
+            label.bind("<Leave>", lambda _: label.config(bg=BG_CARD, fg=TEXT_PRIMARY))
+            label.bind("<Button-1>", click)
+            return label
 
         self._float_win = win
-        self._float_label = lbl
+        self._float_label = button("Explain", False)
+        self._float_label.pack(side="left")
+        self._float_divider = tk.Frame(inner, width=1, bg=BORDER_COLOR)
+        self._float_ask = button("Ask", True)
         _make_non_activating_toolwindow(win)
         _apply_win11_rounded_corners(win)
 
@@ -472,6 +462,13 @@ class MeaningPopupManager:
         self._float_pos = (x, y)
         self._float_label.config(bg=BG_CARD, fg=TEXT_PRIMARY)
 
+        if self._ai_action():
+            self._float_ask.pack_forget()
+            self._float_divider.pack_forget()
+        else:
+            self._float_divider.pack(side="left", fill="y", pady=5)
+            self._float_ask.config(bg=BG_CARD, fg=TEXT_PRIMARY)
+            self._float_ask.pack(side="left")
         self._float_win.update_idletasks()
         w = max(72, self._float_win.winfo_reqwidth())
         h = max(28, self._float_win.winfo_reqheight())
@@ -546,6 +543,8 @@ class ExplanationCard:
         self._follow_up_sources: list[str] = []
         self._pending_question = ""
         self._pending_answer = ""
+        self._composing_ask = False
+        self._initial_question = ""
         self._editing_follow_up = False
         self._is_pinned = False
         self._is_streaming = False
@@ -572,7 +571,7 @@ class ExplanationCard:
                 else:
                     self._current_answer = ""
                     self._answer_source = None
-                    self._replace_body_text("")
+                    self._begin_answer()
                 self._set_streaming(True)
 
         elif kind == "token":
@@ -597,7 +596,9 @@ class ExplanationCard:
 
     def _open_card(
         self, request_id: int, term: str, x: int, y: int, status: str, original_text: str | None = None,
+        *, ask: bool = False,
     ) -> None:
+        self._composing_ask = ask
         self._current_request_id = request_id
         self._current_term = term
         self._original_text = term if original_text is None else original_text
@@ -620,8 +621,17 @@ class ExplanationCard:
         if self._pin_btn:
             self._pin_btn.config(bg=BG_BUTTON, text="Pin")
 
-        self._replace_body_text(status, tag="muted")
-        self._set_streaming(True)
+        if ask:
+            self._term_label.config(text="Ask")
+            self._editing_follow_up = True
+            self._actions_frame.pack_forget()
+            self._follow_up_frame.pack(side="bottom", fill="x", padx=10, pady=(0, 8), before=self._text_box.master)
+            self._text_box.config(height=2)
+            self._replace_body_text(term[:256], tag="muted")
+            self._set_streaming(False)
+        else:
+            self._replace_body_text(status, tag="muted")
+            self._set_streaming(True)
         self._position_near_cursor(x, y)
 
         self._opened_at_ms = int(self.root.tk.call("clock", "milliseconds"))
@@ -629,7 +639,16 @@ class ExplanationCard:
         hwnd = self._popup.winfo_id()
         self._popup_hwnd = _user32.GetAncestor(hwnd, GA_ROOT) or hwnd
         self._popup.lift()
-        self._popup.focus_force()
+        if ask:
+            self._popup.update_idletasks()
+            box = self._text_box
+            # Truncate by displayed lines, including wide and non-Latin scripts.
+            if box.compare("1.0 + 2 display lines", "<", "end"):
+                cut = box.index("1.0 + 2 display lines - 4 chars")
+                self._replace_body_text(box.get("1.0", cut).rstrip() + "…", "muted")
+            self._follow_up_entry.focus_force()
+        else:
+            self._popup.focus_force()
 
     def _build_popup_window(self) -> None:
         win = tk.Toplevel(self.root)
@@ -750,7 +769,7 @@ class ExplanationCard:
         )
         self._follow_up_entry.grid(row=0, column=0, sticky="ew", ipady=4)
         # An overlay keeps the hint out of the entry value, including on paste and submit.
-        hint = tk.Label(self._follow_up_entry, text="Ask a question or give an instruction…",
+        hint = tk.Label(self._follow_up_entry, text="Ask anything…",
                         anchor="w", bg=BG_BUTTON, fg=TEXT_MUTED, font=("Segoe UI", 9), cursor="xterm")
         hint.bind("<Button-1>", lambda _event: self._follow_up_entry.focus_set())
 
@@ -852,10 +871,13 @@ class ExplanationCard:
         win = self._popup
         if not win or not self._text_box or not self._text_box.winfo_ismapped() or self._resize_origin is not None:
             return
+        if self._composing_ask:
+            return
         if self._manually_resized and not layout_changed:
             return
 
-        win.update_idletasks()
+        if layout_changed:
+            win.update_idletasks()
         new_h = win.winfo_reqheight()
         if self._manually_resized:
             if new_h <= win.winfo_height():
@@ -871,7 +893,10 @@ class ExplanationCard:
         _, top, _, bottom = _get_work_area_for_point(x, y)
         if y + new_h > bottom - 8:
             y = max(top + 8, bottom - new_h - 8)
-        win.geometry(f"{win.winfo_width()}x{new_h}+{x}+{y}")
+        if new_h != win.winfo_height() or y != win.winfo_y():
+            win.geometry(f"{win.winfo_width()}x{new_h}+{x}+{y}")
+            # Settle the new height before see("end") can scroll a line that fits.
+            win.update_idletasks()
 
     def _replace_body_text(self, text: str, tag: str = "") -> None:
         if not self._text_box:
@@ -882,6 +907,14 @@ class ExplanationCard:
             self._text_box.insert("end", text, tag)
         self._text_box.config(state="disabled")
         self._resize_to_fit_text()
+
+    def _begin_answer(self) -> None:
+        if not self._initial_question:
+            self._replace_body_text("")
+            return
+        self._replace_body_text(self._initial_question + "\n", "question")
+        self._text_box.mark_set("reply_start", "end-1c")
+        self._text_box.mark_gravity("reply_start", "left")
 
     def _cancel_render(self) -> None:
         if self._render_job is not None:
@@ -900,22 +933,33 @@ class ExplanationCard:
         """Reparse just this reply so markers can arrive in separate stream chunks."""
         self._cancel_render()
         box = self._text_box
-        start = "reply_start" if self._pending_question else "1.0"
+        start = "reply_start" if self._pending_question or self._initial_question else "1.0"
         raw = self._pending_answer if self._pending_question else self._current_answer
-        top, bottom = box.yview()
+        # Keep unchanged text in Tk. Deleting the whole reply resets the viewport
+        # to the first line, which can be painted before we scroll back down.
+        runs = list(spans(raw))
+        previous = box.get(start, "end-1c")
+        current = "".join(value for value, _ in runs)
+        # A cached answer replaces the muted loading message, including its style.
+        keep = 0 if box.tag_ranges("muted") else len(commonprefix((previous, current)))
+        if keep == len(previous) == len(current):
+            return
         selected = box.tag_ranges("sel")
+        follow = box.yview()[1] >= 1 and not selected
         box.config(state="normal")
-        box.delete(start, "end-1c")
-        for value, tag in spans(raw):
-            box.insert("end", value, tag)
-        if selected:
+        if keep < len(previous):
+            # A closing Markdown marker can change already displayed text.
+            box.delete(f"{start}+{keep}c", "end-1c")
+        for value, tag in runs:
+            if keep < len(value):
+                box.insert("end", value[keep:], tag)
+            keep = max(0, keep - len(value))
+        if selected and box.tag_ranges("sel") != selected:
             box.tag_add("sel", *selected)
         box.config(state="disabled")
         self._resize_to_fit_text()
-        if bottom >= 1 and not selected:
+        if follow:
             box.see("end")
-        else:
-            box.yview_moveto(top)
 
     def _finalize_answer(self, source: str | None = None) -> None:
         self._render_reply()
@@ -934,7 +978,7 @@ class ExplanationCard:
                 self._set_status("AI follow-up")
             return
         cleaned = self._current_answer.strip()
-        if cleaned.lower().startswith("unknown term"):
+        if not self._initial_question and cleaned.lower().startswith("unknown term"):
             self._replace_body_text(
                 "Unknown term. The local AI is unsure about this selection.",
                 tag="warn",
@@ -994,14 +1038,16 @@ class ExplanationCard:
             self._setup_row.pack_forget()
         can_ask = not action and answered and self.manager._on_follow_up is not None and len(self._follow_ups) < MAX_FOLLOW_UPS
         if self._follow_up_entry is not None:
-            self._follow_up_entry.config(state="readonly" if streaming else "normal")
+            # Allow drafting during the first Ask reply. Send still waits for completion.
+            drafting = self._initial_question and not self._pending_question
+            self._follow_up_entry.config(state="readonly" if streaming and not drafting else "normal")
         for button, enabled in (
             (self._retry_btn, ready and self.manager._on_retry_request),
             (self._copy_btn, answered),
             (self._copy_selection_btn, bool(self._original_text)),
             (self._save_btn, answered and self.manager._saved_terms is not None),
             (self._follow_up_btn, can_ask or bool(action)),
-            (self._ask_btn, can_ask),
+            (self._ask_btn, can_ask or (self._composing_ask and ready)),
         ):
             if button is not None:
                 button.config(state="normal" if enabled else "disabled")
@@ -1044,6 +1090,9 @@ class ExplanationCard:
         if self._is_streaming or not self._current_term or not self.manager._on_retry_request:
             return
         if not self._prompt_ai_setup("use this feature"):
+            if self._initial_question:
+                self._start_ask(self._initial_question)
+                return
             req = self.manager._on_retry_request(self._current_term, self._current_request_id, self.language)
             if req is not None:
                 self._current_request_id = req
@@ -1086,6 +1135,8 @@ class ExplanationCard:
         if not self._original_text or not answer:
             return
         source = self._answer_source
+        if self._initial_question:
+            answer = f"Question: {self._initial_question}\n\n{answer}"
         other_sources = [name for name in self._follow_up_sources if name != source]
         if other_sources:
             follow_ups_by = "Follow-ups by " + ", ".join(other_sources)
@@ -1123,7 +1174,7 @@ class ExplanationCard:
             self._follow_up_btn.config(text="Follow Up")
         if self._popup is not None:
             self._popup.focus_set()
-            self._resize_to_fit_text()
+            self._resize_to_fit_text(layout_changed=True)
 
     def _reset_follow_up(self) -> None:
         self._follow_ups.clear()
@@ -1149,18 +1200,50 @@ class ExplanationCard:
                 entry.delete(start, cursor)
         return "break"
 
+    def _start_ask(self, question: str) -> None:
+        request_id = self.manager._on_follow_up(
+            self._current_request_id, self._original_text, "", question, (), self.language, question,
+        )
+        if request_id is None:
+            return
+        self._current_request_id = request_id
+        self._initial_question = question
+        self._current_answer = ""
+        self._answer_source = None
+        if self._composing_ask:
+            self._composing_ask = False
+            term = self._current_term
+            self._term_label.config(text=term if len(term) <= 34 else term[:31] + "...")
+            self._text_box.config(height=MIN_TEXT_LINES)
+            self._actions_frame.pack(side="bottom", fill="x", padx=10, pady=(0, 6), before=self._follow_up_frame)
+            self._follow_up_btn.config(text="Close")
+            self._follow_up_entry.delete(0, "end")
+            self._follow_up_entry.focus_set()
+            self._resize_to_fit_text(layout_changed=True)
+        else:
+            self._reset_follow_up()
+        self._set_streaming(True)
+        self._set_status("Working...")
+        self._begin_answer()
+
     def _submit_follow_up(self, _event: tk.Event | None = None) -> str:
         if (
-            not self._editing_follow_up or self._is_streaming
+            not self._editing_follow_up or self._is_streaming or self._ask_btn.cget("state") == "disabled"
             or len(self._follow_ups) >= MAX_FOLLOW_UPS or self.manager._on_follow_up is None
         ):
             return "break"
         question = self._follow_up_entry.get().strip()
         if not question or len(question) > MAX_QUESTION_CHARS:
+            if self._composing_ask:
+                self._term_label.config(text="Ask · 400 characters max" if question else "Ask")
             self._set_status("Enter a request" if not question else "400 characters max")
             return "break"
+        if self._composing_ask:
+            self._start_ask(question)
+            return "break"
         request_id = self.manager._on_follow_up(
-            self._current_request_id, self._current_term, self._current_answer, question, tuple(self._follow_ups), self.language,
+            self._current_request_id, self._original_text if self._initial_question else self._current_term,
+            self._current_answer, question, tuple(self._follow_ups), self.language, self._initial_question,
         )
         if request_id is None:
             return "break"
@@ -1235,7 +1318,12 @@ class ExplanationCard:
         self._resize_to_fit_text()
 
     def _on_popup_key(self, event: tk.Event) -> str | None:
+        if event.keysym.startswith(("Control_", "Alt_", "Shift_")):
+            return None
         if self._editing_follow_up:
+            if self._composing_ask and event.keysym == "Escape":
+                self.close_popup()
+                return "break"
             if event.keysym == "Escape":
                 self._hide_follow_up()
                 return "break"
