@@ -1,0 +1,236 @@
+@font-face {
+  font-family: "Inter Tight";
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/intertight.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Instrument Serif";
+  font-style: italic;
+  font-display: swap;
+  src: url("fonts/instrumentserif.woff2") format("woff2");
+}
+
+:root {
+  color-scheme: dark;
+  --gold: #e9c58e;
+  --text: #f7f6f1;
+  --muted: #afb5bc;
+  --edge: #ffffff21;
+  --surface: #191c20;
+  background: #070809;
+  color: var(--text);
+  font: 400 100%/1.5 "Inter Tight", "Segoe UI", sans-serif;
+  scroll-behavior: smooth;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body, h1, h2, h3, p { margin: 0 }
+body { overflow-x: clip }
+::selection { color: white; background: #465b67 }
+:focus-visible { outline: 2px solid #f2d49e; outline-offset: 5px }
+button, a, summary { cursor: pointer; color: inherit; transition: color .2s, background-color .2s, border-color .2s }
+button { font: inherit; background: none; border: none; padding: 0 }
+a { text-decoration: none }
+img, video { display: block }
+em { font: italic 400 1.09em/.95 "Instrument Serif", Georgia, serif; color: var(--gold); letter-spacing: -.022em }
+h1, h2 { font-weight: 590; line-height: 1.08; letter-spacing: -.041em; text-wrap: balance }
+h1 { font-size: clamp(3.5rem, 6.95vw, 6.45rem) }
+h2 { font-size: clamp(2.75rem, 4.7vw, 4.15rem) }
+p { color: var(--muted); line-height: 1.6; letter-spacing: .01em }
+.wrap { width: min(86%, 1160px); margin-inline: auto }
+
+/* The wordmark uses the same two typefaces as the film's closing frame. */
+header, nav, footer, .source, .button, .actions, .choices, .choices button {
+  display: flex;
+  align-items: center;
+}
+header, footer { justify-content: space-between; padding-block: 27px }
+.brand { font-size: 2rem; font-weight: 700; line-height: 1; letter-spacing: -.045em }
+.brand em, .closing em { margin-left: .045em }
+nav { gap: 36px; font-size: .94rem; font-weight: 500; color: #cdced0 }
+nav a:hover, summary:hover { color: var(--gold) }
+.source { gap: 9px; color: var(--text); border-left: 1px solid var(--edge); padding-left: 32px }
+.source img, button img, .watch img { filter: invert(96%) }
+.source img:last-child { opacity: .7 }
+
+.hero, .closing { text-align: center; overflow: clip }
+.hero {
+  isolation: isolate;
+  padding-top: clamp(40px, 15vh - 74px, 100px);
+}
+.hero > p {
+  font-size: clamp(1.125rem, 1.5vw, 1.33rem);
+  line-height: 1.48;
+  max-width: 28em;
+  text-wrap: balance;
+  margin: 21px auto 0;
+  color: #bcbec2;
+}
+.actions { justify-content: center; gap: 14px; margin: 32px auto 0 }
+.button {
+  display: inline-flex;
+  justify-content: center;
+  gap: 11px;
+  border-radius: 100px;
+  min-height: 54px;
+  padding: 0 25px;
+  font-weight: 570;
+  font-size: 1rem;
+}
+.download { color: #18130d; background: var(--gold); border: 1px solid #f4d7a9 }
+.download:hover { background: #f7d9aa }
+.watch { border: 1px solid #ffffff38; background: #101114; padding-left: 18px; gap: 8px }
+.watch span { color: var(--muted); font-size: .875rem; font-weight: 430; margin-left: 4px }
+.watch:hover, dialog button:hover { background: #20252b; border-color: #ffffff60 }
+
+.showcase {
+  width: min(78%, max(620px, 94vh), 910px);
+  margin: clamp(42px, 10vh - 32px, 82px) auto 0;
+  position: relative;
+  scroll-margin-top: 54px;
+}
+/* Anchor the book's horizon to the preview, independently of headline wrapping. */
+.showcase::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  top: 0;
+  width: 100vw;
+  height: min(50vw, 870px);
+  transform: translate(-50%, -50%);
+  background: url("media/riverside.webp") center / 100% 100% no-repeat;
+  mask-image: linear-gradient(transparent, black 19%, black 83%, transparent);
+  pointer-events: none;
+}
+@media (min-width: 901px) and (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: scroll()) {
+    .showcase::before {
+      animation: recede linear both;
+      animation-timeline: scroll(root);
+      animation-range: 0 70vh;
+    }
+    @keyframes recede {
+      to { translate: 0 6vh }
+    }
+  }
+}
+.preview {
+  position: relative;
+  border: 1px solid #55575b;
+  border-radius: clamp(12px, 1.3vw, 21px);
+  overflow: hidden;
+  box-shadow: 0 30px 65px -10px #000b, 0 0 0 5px #ffffff06;
+  background: var(--surface);
+}
+.preview img { width: 100%; height: auto; animation: appear .38s ease-out }
+@keyframes appear { from { opacity: .4 } }
+.choices { justify-content: center; margin: 28px auto 14px; gap: 6px; position: relative }
+.choices button { gap: 9px; padding: 10px 18px; border-radius: 40px; font-weight: 500; color: var(--muted) }
+.choices button:hover { color: white; background: #ffffff0a }
+.choices button[aria-pressed="true"] { background: #e9c58e13; color: var(--gold) }
+.choices img { width: 18px; opacity: .75 }
+.choices button[aria-pressed="true"] img, .columns img {
+  opacity: 1;
+  filter: brightness(0) saturate(100%) invert(83%) sepia(19%) saturate(766%) hue-rotate(355deg) brightness(98%);
+}
+.captions { min-height: 5em; max-width: 31em; margin: 0 auto; font-size: 1.075rem; text-wrap: pretty }
+.captions p { animation: appear .3s }
+
+.benefits, .faq, .closing { padding-block: clamp(72px, 8vw, 120px) }
+.benefits { text-align: center }
+.columns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6%; margin-top: 60px; text-align: left }
+.columns img { width: 29px }
+h3 { margin: 18px 0 11px; font-weight: 550; font-size: 1.45rem; letter-spacing: -.025em }
+kbd { font: inherit; white-space: nowrap; color: #d6d7da }
+.faq { display: grid; grid-template-columns: 42% 1fr; border-block: 1px solid var(--edge) }
+.faq h2 em { display: block }
+details + details { border-top: 1px solid var(--edge) }
+summary { display: flex; align-items: center; justify-content: space-between; gap: 24px; font-size: 1.23rem; font-weight: 500; padding-block: 21px; list-style: none }
+summary::-webkit-details-marker { display: none }
+summary::after { content: ""; flex: 0 0 18px; height: 18px; background: url("icons/plus-lg.svg") center / contain; filter: invert(.8); transition: transform .2s }
+details[open] summary::after { transform: rotate(45deg) }
+details p { padding: 0 30px 24px 0 }
+details a { color: var(--gold); text-decoration: underline; text-underline-offset: 3px }
+.closing p { font-size: 1.125rem; margin: 18px 0 30px }
+small { display: block; margin-top: 14px; color: var(--muted); letter-spacing: .02em }
+footer { border-top: 1px solid var(--edge); padding-block: 36px }
+footer .brand { font-size: 1.65rem }
+footer nav { color: var(--muted) }
+
+html:has(dialog[open]) { overflow: hidden }
+dialog { width: min(94vw, 144vh, 1440px); padding: 0; border: none; background: none; overflow: visible }
+dialog::backdrop { background: #020303ed }
+dialog button {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  position: absolute;
+  bottom: calc(100% + 10px);
+  right: 0;
+  border: 1px solid var(--edge);
+  background: var(--surface);
+}
+video { width: 100%; aspect-ratio: 16/9; border-radius: 12px; background: black }
+@media (max-height: 650px) and (min-aspect-ratio: 4/3) {
+  dialog { width: min(85vw, 155vh) }
+  dialog button { bottom: auto; top: 0; right: -48px }
+}
+@media (max-height: 810px) and (min-width: 761px) {
+  header { padding-block: 22px }
+  .hero { padding-top: 4.5vh }
+  h1 { font-size: clamp(3rem, min(6.95vw, 11vh), 6rem) }
+  .hero > p { margin-top: 16px; font-size: 1.16rem }
+  .actions { margin-top: 24px }
+  .showcase { margin-top: 6vh }
+}
+@media (max-width: 900px) {
+  .wrap { width: 90% }
+  .columns { gap: 4% }
+  .faq { grid-template-columns: 36% 1fr }
+  .showcase::before { transform: translate(-50%, -60%) }
+}
+@media (max-width: 760px) {
+  header { padding-block: 22px }
+  .brand { font-size: 1.7rem }
+  nav { gap: 20px; font-size: .9rem }
+  .source { padding-left: 0; border: none }
+  .source span, .source img:last-child { display: none }
+  .hero { padding-top: 42px }
+  h1 { font-size: 8vw }
+  .hero > p, .closing p { width: 88%; margin-inline: auto }
+  .showcase { width: 88%; margin-top: 13vw }
+  .showcase::before { transform: translate(-50%, -59%) }
+  .columns, .faq { grid-template-columns: 1fr; gap: 36px }
+  .benefits, .faq { max-width: 540px }
+  .benefits { text-align: left; padding-top: 58px }
+  .columns { margin-top: 44px }
+  .faq h2 em { display: inline }
+  .faq { gap: 18px }
+  .choices button { padding: 10px 14px }
+  .captions { font-size: 1rem }
+  footer { flex-direction: column; gap: 24px }
+}
+@media (max-width: 560px) {
+  h1 { font-size: clamp(2.75rem, 14.4vw, 4.6rem); line-height: 1.04 }
+  h1 em { display: block }
+  .hero > p { font-size: 1.055rem; max-width: 23em }
+  .actions { flex-direction: column; margin-top: 25px; gap: 6px }
+  .button { min-height: 49px; font-size: .96rem }
+  .watch { border-color: transparent; background: transparent }
+  .showcase { width: 92%; margin-top: 17vw }
+  .showcase::before { transform: translate(-50%, -85%) }
+  .captions { width: 94% }
+  .choices { gap: 0; margin-top: 20px }
+  .choices button { font-size: .91rem; padding: 11px 3vw; gap: 6px }
+  .choices img { width: 15px }
+  .benefits, .faq { width: 86% }
+  summary { font-size: 1.12rem }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { scroll-behavior: auto }
+  *, *::after { animation: none !important; transition: none !important }
+}

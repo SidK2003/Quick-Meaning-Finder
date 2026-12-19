@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#070809">
+  <meta name="description" content="Highlight text in PDFs, browsers, and chats to get explanations, translations, and answers on your PC. Free and open source for Windows.">
+  <title>TextSense — Stay curious. Stay in flow.</title>
+  <link rel="icon" href="media/icon.png">
+  <link rel="preload" href="fonts/intertight.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/instrumentserif.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script src="site.js" defer></script>
+</head>
+<body id="top">
+  <header class="wrap">
+    <a class="brand" href="#top" aria-label="TextSense home">Text<em>Sense</em></a>
+    <nav aria-label="Main">
+      <a href="#features">Features</a>
+      <a href="#faq">FAQ</a>
+      <a class="source" href="https://github.com/SidK2003/Quick-Meaning-Finder" aria-label="TextSense on GitHub">
+        <img src="icons/github.svg" alt="" width="19" height="19">
+        <span>GitHub</span>
+        <img src="icons/arrow-up-right.svg" alt="" width="12" height="12">
+      </a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero" aria-labelledby="headline">
+      <h1 id="headline">Stay curious. <em>Stay in flow.</em></h1>
+      <p>Highlight text to explain, translate, or ask a question without switching apps. Everything runs locally on your PC.</p>
+      <div class="actions">
+        <a class="button download" href="https://github.com/SidK2003/Quick-Meaning-Finder/releases/latest/download/installQMF.exe">
+          <img src="icons/microsoft.svg" alt="" width="17" height="17">
+          Download for Windows
+        </a>
+        <a class="button watch" href="media/textsense.mp4">
+          <img src="icons/play-fill.svg" alt="" width="22" height="22">
+          Watch demo <span>0:58</span>
+        </a>
+      </div>
+
+      <div class="showcase" id="features" role="group" aria-label="TextSense examples">
+        <div class="preview">
+          <img id="explain" src="media/explain.webp" width="1920" height="904" fetchpriority="high"
+               alt="In Riverside Park.pdf, TextSense explains “The proposal is contingent upon approval” as “The plan will only happen if it gets approved.”">
+          <img id="translate" src="media/translate.webp" width="1920" height="904" hidden
+               alt="TextSense translates “Ese gol cambió todo” to “That goal changed everything” beside a live football chat.">
+          <img id="ask" src="media/ask.webp" width="1920" height="904" hidden
+               alt="A reader asks why neuromuscular junctions have so many receptors. TextSense answers that they help muscles contract quickly and reliably.">
+        </div>
+        <div class="choices" role="group" aria-label="Choose an example" hidden>
+          <button aria-pressed="true" aria-controls="explain">
+            <img src="icons/body-text.svg" alt="">Explain
+          </button>
+          <button aria-pressed="false" aria-controls="translate">
+            <img src="icons/translate.svg" alt="">Translate
+          </button>
+          <button aria-pressed="false" aria-controls="ask">
+            <img src="icons/chat-square-text.svg" alt="">Ask
+          </button>
+        </div>
+        <div class="captions" aria-live="polite" aria-atomic="true">
+          <p>Look up a word, unpack a sentence, or get a plain-language summary of a longer passage right beside your selection.</p>
+          <p hidden>Translate a message in place or choose from 100 languages for explanations. Results depend on your local AI model.</p>
+          <p hidden>Ask a question about a passage or rewrite a message before you send it. Keep the conversation going with up to four follow-ups.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="benefits wrap" aria-labelledby="benefit-title">
+      <h2 id="benefit-title">Keep your <em>place.</em></h2>
+      <div class="columns">
+        <article>
+          <img src="icons/keyboard.svg" alt="">
+          <h3>One shortcut away</h3>
+          <p>Use the buttons beside your selection, turn on automatic explanations, or press <kbd>Ctrl + Shift + Space</kbd> to explain and <kbd>Ctrl + Alt + Space</kbd> to ask.</p>
+        </article>
+        <article>
+          <img src="icons/bookmark.svg" alt="">
+          <h3>Come back to an idea</h3>
+          <p>Pin up to three answers while you read. Save a passage with its explanation and follow-ups, then search your collection when you need it.</p>
+        </article>
+        <article>
+          <img src="icons/cpu.svg" alt="">
+          <h3>Read offline</h3>
+          <p>Start with the built-in English dictionary. Add a local AI model when you want explanations in context, translations, or help with writing.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="faq wrap" id="faq" aria-labelledby="faq-title">
+      <h2 id="faq-title">Common <em>questions.</em></h2>
+      <div>
+        <details>
+          <summary>Is TextSense free?</summary>
+          <p>Yes. TextSense is free and <a href="https://github.com/SidK2003/Quick-Meaning-Finder">open source</a>. You don’t need an account, a subscription, or an API key.</p>
+        </details>
+        <details>
+          <summary>Does my selected text leave my PC?</summary>
+          <p>TextSense processes your selections on your computer. Your saved answers and lookup history stay there too. You’ll need internet access to download a model or check for updates. After setup, lookups work offline.</p>
+        </details>
+        <details>
+          <summary>Where can I use it?</summary>
+          <p>TextSense works in browsers, PDF readers, documents, and chat apps that let you select and copy text. Scanned pages and images need selectable text first.</p>
+        </details>
+        <details>
+          <summary>What do I need to run it?</summary>
+          <p>Use 64-bit Windows 10 or 11. The dictionary works on its own. For AI features, download a model during setup or choose an existing GGUF model. The smallest suggested download is 1.28 GB. You can run it on your CPU or use a compatible GPU.</p>
+        </details>
+        <details>
+          <summary>Why is the installer called installQMF.exe?</summary>
+          <p>TextSense is the new name for Quick Meaning Finder. The current <a href="https://github.com/SidK2003/Quick-Meaning-Finder/releases/latest">Windows release</a> still uses the original name. Run the installer and look for the gold magnifying glass in your system tray.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="closing" aria-labelledby="download-title">
+      <h2 id="download-title">Try Text<em>Sense</em></h2>
+      <p>Free and open source for Windows 10 and 11.</p>
+      <a class="button download" href="https://github.com/SidK2003/Quick-Meaning-Finder/releases/latest/download/installQMF.exe">
+        <img src="icons/microsoft.svg" alt="" width="17" height="17">Download for Windows
+      </a>
+      <small>64-bit installer · installQMF.exe</small>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <a class="brand" href="#top">Text<em>Sense</em></a>
+    <nav aria-label="Project">
+      <a href="https://github.com/SidK2003/Quick-Meaning-Finder">GitHub</a>
+      <a href="https://github.com/SidK2003/Quick-Meaning-Finder/releases/latest">Release notes</a>
+      <a href="https://github.com/SidK2003/Quick-Meaning-Finder/blob/main/LICENSE">License</a>
+    </nav>
+  </footer>
+
+  <dialog aria-label="TextSense demo">
+    <form method="dialog"><button aria-label="Close demo"><img src="icons/x-lg.svg" alt=""></button></form>
+    <video controls playsinline preload="none" aria-label="TextSense launch film" aria-describedby="film-description"></video>
+    <p id="film-description" hidden>In this silent demo, a reader highlights a sentence in a PDF. TextSense explains it beside the selection in several languages, translates a live chat message, and answers questions about a biology lesson and an AI pipeline.</p>
+  </dialog>
+</body>
+</html>
