@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/media/icon.png" width="72" height="72" alt="">
+  <img src="assets/new symbol.png" width="72" height="72" alt="">
 </p>
 
 <h1 align="center">TxtSense</h1>
@@ -34,11 +34,11 @@
 
 ## Try it on a selection
 
-| Shortcut | What it does |
-| --- | --- |
+| Shortcut                                              | What it does                                                                                                           |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd> | **Explain** a word or passage. With English selected, local AI can also translate a short foreign phrase into English. |
-| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd> | **[Ask](#quick-ask)** a question about the selection using local AI. |
-| <kbd>Ctrl</kbd> + <kbd>Space</kbd> | **Switch** between selection buttons and keyboard-only mode. |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd>   | **[Ask](#quick-ask)** a question about the selection using local AI.                                                   |
+| <kbd>Ctrl</kbd> + <kbd>Space</kbd>                    | **Switch** between selection buttons and keyboard-only mode.                                                           |
 
 English explanations check the built-in dictionary and previously cached answers before loading the model. Ask starts loading the model while you type. All lookups run on your PC.
 
