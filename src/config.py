@@ -13,6 +13,7 @@ import sys
 import tempfile
 
 from . import __version__
+from .branding import APP_NAME, LEGACY_NAME
 from .languages import LANGUAGES
 
 
@@ -24,7 +25,7 @@ if IS_FROZEN:
     from .install_location import installed_folder
 
     local_app_data = os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
-    DEFAULT_INSTALL_FOLDER = Path(local_app_data) / "QuickMeaningFinder"
+    DEFAULT_INSTALL_FOLDER = Path(local_app_data) / APP_NAME
     REGISTERED_INSTALL_FOLDER = installed_folder()
 
 APP_ROOT = REGISTERED_INSTALL_FOLDER or DEFAULT_INSTALL_FOLDER
@@ -34,7 +35,7 @@ MODELS_DIR = APP_ROOT / "models"
 DATA_DIR = APP_ROOT / "data"
 CACHE_TMP_DIR = APP_ROOT / ".cache" / "tmp"
 USER_CONFIG_FILE = DATA_DIR / "config.json"
-CONFIG_RESTART_NOTE = "After saving edits, choose Exit from the Quick Meaning Finder tray menu and relaunch the app."
+CONFIG_RESTART_NOTE = f"After saving edits, choose Exit from the {APP_NAME} tray menu and relaunch the app."
 
 
 def configure_local_environment() -> None:
@@ -52,7 +53,7 @@ def configure_local_environment() -> None:
 
 @dataclass
 class AppConfig:
-    """Holds all runtime settings for Quick Meaning Finder."""
+    """Holds all runtime settings for TxtSense."""
 
     server_exe: Path = RUNTIME_DIR / "llama-server.exe"
     model_path: Path = MODELS_DIR / "Qwen3.5-2B-Q4_K_M.gguf"
@@ -74,6 +75,7 @@ class AppConfig:
 
     ask_hotkey: str = "Ctrl+Alt+Space"
     hotkey: str = "Ctrl+Shift+Space"
+    selection_toggle_hotkey: str = "Ctrl+Space"
     auto_float_button: bool = True
     instant_explain_mode: bool = False
     float_button_timeout_ms: int = 3500
@@ -189,6 +191,7 @@ def load_config(defaults: dict | None = None, *, prepare_environment: bool = Tru
     if "idle_unload_seconds" in merged_data:
         cfg.idle_unload_seconds = max(0, int(merged_data["idle_unload_seconds"]))
     cfg.ask_hotkey = str(merged_data.get("ask_hotkey", cfg.ask_hotkey))
+    cfg.selection_toggle_hotkey = str(merged_data.get("selection_toggle_hotkey", cfg.selection_toggle_hotkey)).strip()
     if "hotkey" in merged_data:
         cfg.hotkey = str(merged_data["hotkey"])
     if "auto_float_button" in merged_data:
@@ -231,7 +234,7 @@ def load_config(defaults: dict | None = None, *, prepare_environment: bool = Tru
 
 
 def ai_preferences(cfg: AppConfig, root: Path = APP_ROOT) -> dict:
-    """Store managed paths relative to QMF and preserve external GGUF locations."""
+    """Store managed paths relative to TxtSense and preserve external GGUF locations."""
     return {
         "ai_enabled": cfg.ai_enabled,
         "known_models": [_to_portable_path(path, root) for path in cfg.known_models],
@@ -256,6 +259,7 @@ def save_user_config(cfg: AppConfig, *, root: Path = APP_ROOT) -> Path:
         "idle_unload_seconds": cfg.idle_unload_seconds,
         "ask_hotkey": cfg.ask_hotkey,
         "hotkey": cfg.hotkey,
+        "selection_toggle_hotkey": cfg.selection_toggle_hotkey,
         "auto_float_button": cfg.auto_float_button,
         "instant_explain_mode": cfg.instant_explain_mode,
         "float_button_timeout_ms": cfg.float_button_timeout_ms,
@@ -278,6 +282,8 @@ def update_user_config(changes: dict, *, config_file: Path = USER_CONFIG_FILE) -
     saved = {"_note": CONFIG_RESTART_NOTE}
     if config_file.exists():
         saved.update(json.loads(config_file.read_text(encoding="utf-8")))
+    if saved.get("_note") == CONFIG_RESTART_NOTE.replace(APP_NAME, LEGACY_NAME):
+        saved["_note"] = CONFIG_RESTART_NOTE
     saved.update(changes)
     _rename_instant_mode_setting(saved)
     with tempfile.NamedTemporaryFile(dir=config_file.parent, delete=False) as temp:

@@ -1040,7 +1040,9 @@ class ExplanationCard:
         win = tk.Toplevel(self.root)
         win.withdraw()
         win.overrideredirect(True)
-        win.attributes("-topmost", True)
+        # Tk rebuilds the Windows styles when animating alpha. Keep the card
+        # off the taskbar while allowing Ask and follow-ups to take focus.
+        win.attributes("-topmost", True, "-toolwindow", True)
         win.configure(
             bg=BG_CARD,
             highlightthickness=1,

@@ -12,12 +12,16 @@ import time
 from scripts.download_llm import MODEL_PRESETS
 from scripts.stop_app import stop_bundled_server
 
+from .branding import APP_NAME
 from .autostart import set_autostart
-from .install_location import installed_executable, UNINSTALLER_NAME, forget_install_folder, installed_folder, remove_desktop_shortcuts
+from .install_location import (
+    RETAINED_CONFIG, UNINSTALLER_NAME, forget_install_folder, installed_executable,
+    installed_folder, remove_desktop_shortcuts,
+)
 from .single_instance import SingleInstanceLock
 
 
-TITLE = "Uninstall Quick Meaning Finder"
+TITLE = f"Uninstall {APP_NAME}"
 
 
 def _managed_path(root: Path, relative: str) -> Path:
@@ -27,14 +31,21 @@ def _managed_path(root: Path, relative: str) -> Path:
     return path
 
 
-def _remove_app_files(root: Path) -> None:
+def _remove_app_files(root: Path, *, keep_settings: bool) -> None:
     files = [
-        "data/config.json", "data/app.log", "data/ai-setup.log", "data/llama-server.log", "data/app.pid", "data/engine-error.txt",
+        "data/app.log", "data/ai-setup.log", "data/llama-server.log", "data/app.pid", "data/engine-error.txt",
         "data/cache.db", "data/cache.db-wal", "data/cache.db-shm", "data/cache.db-journal",
     ]
-    for model in MODEL_PRESETS.values():
-        model_file = f"models/{model['filename']}"
-        files.extend((model_file, f"{model_file}.part"))
+    config = _managed_path(root, "data/config.json")
+    retained = _managed_path(root, RETAINED_CONFIG)
+    if keep_settings:
+        if config.exists() and retained.exists():
+            raise FileExistsError("A saved settings backup already exists. Move it before uninstalling.")
+    else:
+        files.append("data/config.json")
+        for model in MODEL_PRESETS.values():
+            model_file = f"models/{model['filename']}"
+            files.extend((model_file, f"{model_file}.part"))
     owned_files = [_managed_path(root, name) for name in files]
     runtime = _managed_path(root, "runtime/llama")
     temporary = _managed_path(root, ".cache/tmp")
@@ -56,9 +67,12 @@ def _remove_app_files(root: Path) -> None:
             if time.monotonic() >= deadline:
                 raise
             time.sleep(0.15)
+    if keep_settings and config.is_file():
+        # Inactive config keeps a subsequent installer on the setup path.
+        config.rename(retained)
     for path in owned_files:
         path.unlink(missing_ok=True)
-    if runtime.is_dir():
+    if not keep_settings and runtime.is_dir():
         shutil.rmtree(runtime)
     if temporary.is_dir():
         bundle_dir = Path(getattr(sys, "_MEIPASS", temporary.parent)).resolve()
@@ -123,22 +137,33 @@ def main() -> int:
     folder = installed_folder()
     uninstaller = Path(sys.executable).resolve()
     if folder is None or uninstaller != folder.resolve() / UNINSTALLER_NAME:
-        _message("Open Uninstall.exe from the registered Quick Meaning Finder installation folder.", 0x10)
+        _message(f"Open Uninstall.exe from the registered {APP_NAME} installation folder.", 0x10)
         return 1
     root = uninstaller.parent
     if _message(
-        f"Remove Quick Meaning Finder from this folder?\n\n{root}\n\n"
-        "This also deletes the downloaded models, settings, and cached explanations.",
+        f"Remove {APP_NAME} from this folder?\n\n{root}\n\n"
+        "This removes the app and cached explanations. Saved Terms and external models stay on disk. "
+        "You can choose what to do with downloaded models and settings next.",
         0x134,  # Yes/No, warning, default to No
     ) != 6:  # IDYES
         return 0
 
+    choice = _message(
+        "Keep downloaded models and settings for a future installation?\n\n"
+        "Yes keeps them and the AI engine in this folder.\n"
+        "No deletes downloaded presets, settings and the AI engine.\n"
+        "Cancel leaves the app installed.",
+        0x23,  # Yes/No/Cancel, default Yes
+    )
+    if choice not in (6, 7):
+        return 0
+    keep_settings = choice == 6
     lock = SingleInstanceLock(None)
     try:
         if not lock.acquire_after_shutdown():
-            raise OSError("Choose Exit from the Quick Meaning Finder tray menu, then run Uninstall.exe again.")
+            raise OSError(f"Choose Exit from the {APP_NAME} tray menu, then run Uninstall.exe again.")
         app_file = installed_executable(root)
-        _remove_app_files(root)
+        _remove_app_files(root, keep_settings=keep_settings)
         forget_install_folder(root)
 
         remaining = []
@@ -155,7 +180,8 @@ def main() -> int:
             items = "\n".join(remaining)
             _message(f"The app and its installation record were removed. These items still need cleanup.\n\n{items}", 0x30)
             return 1
-        _message("Quick Meaning Finder was uninstalled.", 0x40)
+        detail = f"\n\nTo reuse your settings and models, reinstall in this folder:\n{root}" if keep_settings else ""
+        _message(f"{APP_NAME} was uninstalled.{detail}", 0x40)
         return 0
     except (OSError, subprocess.CalledProcessError, ImportError) as error:
         _message(f"Uninstall could not finish.\n\n{error}", 0x10)

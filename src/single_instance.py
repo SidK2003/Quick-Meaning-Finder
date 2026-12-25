@@ -36,7 +36,7 @@ kernel32.WaitForSingleObject.restype = wintypes.DWORD
 
 
 class SingleInstanceLock:
-    """Acquires a Windows Mutex so only one Quick Meaning Finder runs at a time."""
+    """Acquires a Windows Mutex so only one TxtSense runs at a time."""
 
     def __init__(self, pid_path: Path | None, mutex_name: str = "Local\\QuickMeaningFinder_SingleInstance") -> None:
         self.pid_path = pid_path

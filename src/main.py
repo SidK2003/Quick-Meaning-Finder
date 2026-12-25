@@ -1,5 +1,5 @@
 """
-main.py — Entry point for Quick Meaning Finder (Phase 3).
+main.py — Entry point for TxtSense (Phase 3).
 
 Run this file via:
     .\\.venv\\Scripts\\python.exe -m src.main
@@ -20,7 +20,6 @@ Phase 3 adds daily-driver polish:
 # ==============================================================================
 IDLE_UNLOAD_SECONDS = 240  # Unload after 240 seconds of inactivity (0 = stay loaded)
 HOTKEY = "Ctrl+Shift+Space"  # Manual shortcut to explain highlighted text anytime
-INSTANT_EXPLAIN_HOTKEY = "Ctrl+Alt+Shift+Space"
 AUTO_FLOAT_BUTTON = (
     True  # Show the floating "Explain" button automatically after highlighting text
 )
@@ -49,9 +48,11 @@ import signal
 import subprocess
 import sys
 import threading
+from typing import Callable
 
 from scripts.download_llm import MODEL_PRESETS
 
+from .branding import APP_NAME, LEGACY_NAME
 from .ai_setup import prepare_ai, select_engine
 from .autostart import is_autostart_enabled, set_autostart
 from .cache_db import DefinitionCache
@@ -77,7 +78,7 @@ from . import diagnostics
 from .gpu_check import GPU, detect_gpus, engine_backend, list_devices, match_gpu, preferred_gpu
 from .languages import language_name
 from .language_ui import choose_language
-from .hotkey import GlobalHotkeyListener
+from .hotkey import GlobalHotkeyListener, parse_hotkey
 from .llm_client import (
     prompt_key, FollowUpHistory, LlamaClient, ReplyTruncated, SelectionTooLong, app_status_reply,
 )
@@ -111,7 +112,6 @@ class QuickMeaningApp:
         self._notify_on_start = notify_on_start
         self._auto_float_enabled = self.config.auto_float_button
         self._instant_explain_enabled = self.config.instant_explain_mode
-        self._mode_before_instant = "float_button"
 
         self._gpus = detect_gpus() if self.config.ai_enabled else []
         self._gpu_fallback_notice: str | None = None
@@ -159,7 +159,7 @@ class QuickMeaningApp:
             callback=self._on_hotkey_triggered,
             on_key_down=self.popup.post_dismiss_on_key,
             ask_hotkey=self._ask_shortcut(),
-            additional_hotkey=(INSTANT_EXPLAIN_HOTKEY, self._toggle_instant_explain),
+            additional_hotkey=self._selection_shortcut(),
         )
         self.mouse_monitor = MouseSelectionMonitor(
             on_selection_candidate=self._on_selection_candidate,
@@ -218,7 +218,7 @@ class QuickMeaningApp:
             self.tray.start()
 
         print("=" * 64)
-        print("Quick Meaning Finder — Running")
+        print(f"{APP_NAME} — Running")
         print(
             f"  Auto Selection    : {'ON' if self._auto_float_enabled else 'PAUSED'} "
             f"(IBEAM filter={'ON' if self.config.require_ibeam_cursor else 'OFF'})"
@@ -304,6 +304,9 @@ class QuickMeaningApp:
 
     def _build_startup_notification(self) -> str:
         """Build a clear first-launch / startup tray toast message."""
+        toggle = self.config.selection_toggle_hotkey
+        if toggle and not self.hotkey_listener.additional_registered:
+            return f"{toggle} is unavailable. Switch modes in the tray or change selection_toggle_hotkey in Advanced Settings."
         if not self.config.ai_enabled:
             return f"Dictionary ready ({self.config.hotkey}). Set up AI anytime from the tray."
         if self._ai_action():
@@ -339,12 +342,10 @@ class QuickMeaningApp:
         if mode == "float_button":
             self._auto_float_enabled = True
             self._instant_explain_enabled = False
-            print("[tray] Selection mode: Show 'Explain' button on select.")
+            print("[tray] Selection mode: Show buttons on text selection.")
             if self.tray is not None and self.config.tray_notifications:
-                self.tray.notify("Floating 'Explain' button enabled on text selection.")
+                self.tray.notify("Selection buttons on. Highlight text to see them.")
         elif mode == "instant":
-            if not (self._auto_float_enabled and self._instant_explain_enabled):
-                self._mode_before_instant = "float_button" if self._auto_float_enabled else "paused"
             self._auto_float_enabled = True
             self._instant_explain_enabled = True
             print("[tray] Selection mode: Instant Explain ON (direct popup).")
@@ -354,12 +355,13 @@ class QuickMeaningApp:
                 )
         elif mode == "paused":
             self._auto_float_enabled = False
+            self._instant_explain_enabled = False
             print(
                 f"[tray] Selection mode: Paused (hotkey {self.config.hotkey} still active)."
             )
             if self.tray is not None and self.config.tray_notifications:
                 self.tray.notify(
-                    f"Auto-selection paused — highlight text and press {self.config.hotkey} anytime."
+                    f"Keyboard shortcuts only. Press {self.config.hotkey} to explain selected text."
                 )
         else:
             return
@@ -372,9 +374,28 @@ class QuickMeaningApp:
                 update_user_config({"auto_float_button": self._auto_float_enabled,
                                     "instant_explain_mode": self._instant_explain_enabled})
 
-    def _toggle_instant_explain(self) -> None:
-        enabled = self._auto_float_enabled and self._instant_explain_enabled
-        self._set_selection_mode(self._mode_before_instant if enabled else "instant")
+    def _selection_shortcut(self) -> tuple[str, Callable[[], None]] | None:
+        key = self.config.selection_toggle_hotkey
+        if not key:
+            return None
+        try:
+            toggle = parse_hotkey(key)
+        except ValueError as error:
+            print(f"[warning] {error}")
+            return None
+        # Reserve custom lookup shortcuts even when Ask is temporarily disabled.
+        for binding in (self.config.hotkey, self.config.ask_hotkey):
+            try:
+                if toggle == parse_hotkey(binding):
+                    print(f"[warning] Selection toggle '{key}' conflicts with a lookup shortcut.")
+                    return None
+            except ValueError:
+                continue
+        return key, self._toggle_selection_buttons
+
+    def _toggle_selection_buttons(self) -> None:
+        # Either mouse mode pauses immediately. Resume with buttons, never Instant Explain.
+        self._set_selection_mode("paused" if self._auto_float_enabled else "float_button")
         self._refresh_tray()
 
     def _ai_action(self) -> str | None:
@@ -696,7 +717,7 @@ class QuickMeaningApp:
             if not selection:
                 if reason == "no_selection" and (not automatic or not self._instant_explain_enabled):
                     req_id, _ = self._next_request()
-                    self.popup.post_notice(req_id, "Quick Meaning Finder", "No highlighted text detected.", x, y)
+                    self.popup.post_notice(req_id, APP_NAME, "No highlighted text detected.", x, y)
                 return
             if automatic and not self._auto_float_enabled:
                 return
@@ -789,13 +810,17 @@ class QuickMeaningApp:
                 ),
                 model_path.stem,
             )
-            if app_status_reply(prompt) is not None:
-                source = "Quick Meaning Finder"
+            status_reply = app_status_reply(prompt)
+            if status_reply is not None:
+                source = APP_NAME
             if self.cache is not None and use_lookup_sources:
                 cached = self.cache.get(term, cache_key)
                 if cancel_event.is_set():
                     return
                 if cached:
+                    # Update only our old built-in status message, never user or model text.
+                    if status_reply and cached == status_reply.replace(APP_NAME, LEGACY_NAME):
+                        cached = status_reply
                     self.popup.post_lookup_result(req_id, cached, "Cached AI", source=source)
                     return
 
@@ -905,7 +930,7 @@ def _launch_process(command: list[str], folder: Path) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Quick Meaning Finder")
+    parser = argparse.ArgumentParser(description=APP_NAME)
     parser.add_argument(
         "--test-term",
         type=str,
@@ -929,12 +954,20 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    if IS_FROZEN and REGISTERED_INSTALL_FOLDER and USER_CONFIG_FILE.is_file() and not args.autostart:
+    if IS_FROZEN and REGISTERED_INSTALL_FOLDER and USER_CONFIG_FILE.is_file():
         from .install_location import installed_executable
         from .updates import offer_upgrade
 
         running = Path(sys.executable).resolve()
-        if running != installed_executable(REGISTERED_INSTALL_FOLDER).resolve():
+        try:
+            target = installed_executable(REGISTERED_INSTALL_FOLDER).resolve()
+        except OSError as error:
+            if not args.autostart:
+                ctypes.windll.user32.MessageBoxW(None, str(error), APP_NAME, 0x10)
+            return 1
+        if running != target:
+            if args.autostart:
+                return 0
             app_file = offer_upgrade(running, REGISTERED_INSTALL_FOLDER, SingleInstanceLock(None))
             if app_file:
                 _launch_process([str(app_file)], app_file.parent)
@@ -949,13 +982,13 @@ def main() -> int:
 
     instance_lock = SingleInstanceLock(None if needs_setup else cfg_preview.pid_path)
     if not instance_lock.acquire():
-        msg = "Quick Meaning Finder is already running in your system tray."
+        msg = f"{APP_NAME} is already running in your system tray."
         print(msg)
         if not args.autostart and not args.no_notify and sys.platform == "win32":
             ctypes.windll.user32.MessageBoxW(
                 None,
                 msg,
-                "Quick Meaning Finder",
+                APP_NAME,
                 0x00000040,  # MB_ICONINFORMATION | MB_OK
             )
         return 0
@@ -976,12 +1009,12 @@ def main() -> int:
 
     if needs_setup:
         from .first_run import run_first_setup
-        from .install_location import EXECUTABLE_NAME
+        from .install_location import installed_executable
 
         folder = run_first_setup(cfg_preview, choose_folder=True)
         instance_lock.release()
         if folder is not None:
-            _launch_process([str(folder / EXECUTABLE_NAME), *sys.argv[1:]], folder)
+            _launch_process([str(installed_executable(folder)), *sys.argv[1:]], folder)
         return 0
 
     shutdown_signal = ShutdownSignal()

@@ -15,6 +15,7 @@ import re
 import threading
 from typing import Callable, Iterator
 
+from .branding import APP_NAME
 from .config import AppConfig
 from .languages import language_name
 
@@ -118,9 +119,9 @@ def prompt_key(text: str, language: str) -> str:
 
 
 _RELEASE_PHASE = re.compile(r"\b(?:phase|stage)\s+(?:\d+|four)\b|\b(?:next|fourth)\s+(?:phase|stage)\b")
-_APP_NAME = re.compile(r"\b(?:quick meaning finder|qmf)\b")
+_APP_NAME = re.compile(rf"\b(?:{re.escape(APP_NAME.casefold())}|quick meaning finder|qmf)\b")
 _INTEGRATION_PLANS = re.compile(r"\b(?:add(?:ed|ing)?|plans?|releas\w*|roadmap|integrat\w*|support\w*|launch\w*)\b")
-_WIKIPEDIA_STATUS = "Quick Meaning Finder currently offers local explanations. Wikipedia lookup is unavailable."
+_WIKIPEDIA_STATUS = f"{APP_NAME} currently offers local explanations. Wikipedia lookup is unavailable."
 
 
 def app_status_reply(text: str) -> str | None:

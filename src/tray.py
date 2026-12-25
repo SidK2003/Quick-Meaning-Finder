@@ -20,6 +20,7 @@ import pystray
 
 from scripts.download_llm import MODEL_PRESETS
 
+from .branding import APP_NAME
 from . import __version__
 from .app_icon import load_app_icon
 from .config import MODELS_DIR, is_gguf
@@ -240,7 +241,7 @@ class TrayController:
         self._icon = _TrayIcon(
             name="QuickMeaningFinder",
             icon=_create_tray_image(paused=paused, instant_explain=instant),
-            title="Quick Meaning Finder",
+            title=APP_NAME,
             menu=menu,
         )
         self._icon.run_detached(setup=self._on_icon_setup)
@@ -285,7 +286,7 @@ class TrayController:
         icon.visible = True
         self._ready_event.set()
 
-    def notify(self, message: str, title: str = "Quick Meaning Finder") -> None:
+    def notify(self, message: str, title: str = APP_NAME) -> None:
         """Show a non-blocking Windows tray toast notification safely."""
 
         def _send() -> None:
@@ -319,10 +320,10 @@ class TrayController:
 
     def _status_header_label(self, _item) -> str:
         if not self._is_auto_float_enabled():
-            return "Quick Meaning Finder : Paused (Hotkey Only)"
+            return f"{APP_NAME} : Paused (Hotkey Only)"
         if self._is_instant_explain_enabled():
-            return "Quick Meaning Finder : Instant Explain ON"
-        return "Quick Meaning Finder : Floating Button Active"
+            return f"{APP_NAME} : Instant Explain ON"
+        return f"{APP_NAME} : Floating Button Active"
 
     def stop(self) -> None:
         """Remove the tray icon cleanly on shutdown."""

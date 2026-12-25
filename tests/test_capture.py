@@ -1,6 +1,9 @@
 from contextlib import ExitStack
 import ctypes
+import json
+from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import threading
 import unittest
 from unittest.mock import Mock, patch
@@ -273,6 +276,96 @@ class CaptureTests(unittest.TestCase):
             self.assertFalse(listener._ask_registered)
             self.assertIsNone(listener._register_error)
             windows.UnregisterHotKey.assert_called_once_with(None, listener.HOTKEY_ID)
+
+    def test_selection_toggle_pauses_both_mouse_modes_and_resumes_with_buttons(self):
+        from src.config import AppConfig, update_user_config
+
+        for instant in (False, True):
+            with self.subTest(instant=instant), TemporaryDirectory() as folder:
+                app = self.make_app()
+                app._model_lock = threading.Lock()
+                app.config = AppConfig(instant_explain_mode=instant)
+                app.tray = Mock()
+                app._instant_explain_enabled = instant
+                pending = capture.SelectionRequest(100, 10)
+                app._capture_request = pending
+                config = Path(folder) / "config.json"
+                config.write_text('{"custom":"keep"}')
+                key, toggle = app._selection_shortcut()
+                self.assertEqual(key, "Ctrl+Space")
+                with patch.object(main, "USER_CONFIG_FILE", config), patch.object(
+                    main, "update_user_config", side_effect=lambda changes: update_user_config(changes, config_file=config)
+                ):
+                    for enabled in (False, True):
+                        toggle()
+                        self.assertEqual(app._auto_float_enabled, enabled)
+                        self.assertFalse(app._instant_explain_enabled)
+                        saved = json.loads(config.read_text())
+                        self.assertEqual(saved["auto_float_button"], enabled)
+                        self.assertFalse(saved["instant_explain_mode"])
+                        self.assertEqual(saved["custom"], "keep")
+                    self.assertTrue(pending.cancelled.is_set())
+                    app.popup.post_hide_float_button.assert_called()
+                    self.assertEqual(app.tray.refresh.call_count, 2)
+                    app._on_selection_candidate(12, 34, 100)
+                    app.popup.post_show_float_button.assert_called_once()
+                    app._start_lookup.assert_not_called()
+                    app._set_selection_mode("instant")
+                    self.assertTrue(app._instant_explain_enabled)
+
+    def test_selection_toggle_registration_and_dispatch(self):
+        from src import hotkey
+
+        app = self.make_app()
+        app.config = main.AppConfig()
+        toggled = threading.Event()
+        app._toggle_selection_buttons = Mock(side_effect=toggled.set)
+        listener = hotkey.GlobalHotkeyListener(
+            app.config.hotkey, Mock(), Mock(), additional_hotkey=app._selection_shortcut(),
+            ask_hotkey=app._ask_shortcut(),
+        )
+
+        def toggle_message(msg, *_):
+            self.assertTrue(listener.additional_registered)
+            msg._obj.message = hotkey.WM_HOTKEY
+            msg._obj.wParam = listener.ADDITIONAL_HOTKEY_ID
+            return 1
+
+        with patch.object(hotkey, "user32") as windows:
+            messages = iter((True, False))
+            windows.GetMessageW.side_effect = lambda *args: toggle_message(*args) if next(messages) else 0
+            listener._run_loop()
+            self.assertEqual(windows.RegisterHotKey.call_count, 3)
+            windows.RegisterHotKey.assert_any_call(None, listener.ADDITIONAL_HOTKEY_ID,
+                                                  hotkey.MOD_CONTROL | hotkey.MOD_NOREPEAT, 0x20)
+            windows.UnregisterHotKey.assert_any_call(None, listener.ADDITIONAL_HOTKEY_ID)
+            self.assertFalse(listener.additional_registered)
+            self.assertTrue(toggled.wait(1))
+            app._toggle_selection_buttons.assert_called_once_with()
+            listener.callback.assert_not_called()
+
+    def test_selection_toggle_conflicts_leave_lookup_shortcuts_available(self):
+        from src import hotkey
+
+        app = self.make_app()
+        app.config = main.AppConfig(ai_enabled=False)
+        for value in ("", "invalid", "Ctrl+Shift+Space", "Alt + Control + Space"):
+            app.config.selection_toggle_hotkey = value
+            self.assertIsNone(app._selection_shortcut())
+        app.config = main.AppConfig()
+        listener = hotkey.GlobalHotkeyListener(
+            app.config.hotkey, Mock(), Mock(), additional_hotkey=app._selection_shortcut(),
+            ask_hotkey=app._ask_shortcut(),
+        )
+        with patch.object(hotkey, "user32") as windows:
+            windows.RegisterHotKey.side_effect = lambda _, ident, *_args: ident != listener.ADDITIONAL_HOTKEY_ID
+            windows.GetMessageW.return_value = 0
+            listener._run_loop()
+            self.assertIsNone(listener._register_error)
+            self.assertFalse(listener.additional_registered)
+            windows.UnregisterHotKey.assert_any_call(None, listener.HOTKEY_ID)
+            windows.UnregisterHotKey.assert_any_call(None, listener.ASK_ID)
+            self.assertEqual(windows.UnregisterHotKey.call_count, 2)
 
     def test_ask_button_and_shortcut_warm_during_capture_without_explaining(self):
         for shortcut in (True, False):

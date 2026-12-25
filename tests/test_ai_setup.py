@@ -102,6 +102,15 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(saved.server_exe, self.server)
             self.assertEqual(saved.known_models, self.cfg.known_models)
 
+    def test_selection_toggle_config_default_custom_and_disabled(self):
+        config_path = self.root / "data" / "config.json"
+        with patch("src.config.USER_CONFIG_FILE", config_path), patch("src.config.APP_ROOT", self.root):
+            self.assertEqual(load_config(prepare_environment=False).selection_toggle_hotkey, "Ctrl+Space")
+            for shortcut in ("Ctrl+Alt+B", ""):
+                self.cfg.selection_toggle_hotkey = shortcut
+                save_user_config(self.cfg, root=self.root)
+                self.assertEqual(load_config(prepare_environment=False).selection_toggle_hotkey, shortcut)
+
     @patch("src.ai_setup.prepare_engine")
     @patch("src.ai_setup.probe_model")
     def test_relocation_updates_only_the_missing_entry_after_success(self, probe, engine):

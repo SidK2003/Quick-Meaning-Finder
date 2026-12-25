@@ -10,12 +10,13 @@ from tkinter import messagebox
 from urllib.request import urlopen
 import webbrowser
 
+from .branding import APP_NAME
 from . import __version__
 from .config import AppConfig, update_user_config
 from .install_location import UNINSTALLER_NAME, installed_executable
 
 REPOSITORY = "SidK2003/Quick-Meaning-Finder"
-TITLE = "Quick Meaning Finder Update"
+TITLE = f"{APP_NAME} Update"
 
 
 def version(value: str) -> tuple[int, ...]:
@@ -67,6 +68,8 @@ def upgrade(source: Path, folder: Path) -> Path:
 
     # Earlier installers persisted every default, even when never edited.
     changes = {"installed_version": __version__}
+    if "selection_toggle_hotkey" not in previous:
+        changes["selection_toggle_hotkey"] = AppConfig.selection_toggle_hotkey
     if "installed_version" not in previous:
         for key, old in (("max_tokens", 120), ("follow_up_max_tokens", 240),
                          ("context_size", 2048), ("idle_unload_seconds", 150)):
@@ -113,17 +116,19 @@ def offer_upgrade(source: Path, folder: Path, lock) -> Path | None:
         current = config.get("installed_version", "Earlier build")
         if "installed_version" in config and version(current) > version(__version__):
             raise ValueError("A newer version is already installed.")
+        if not installed_executable(folder).is_file():
+            raise OSError("The installed app is missing. Check the installation folder.")
         if not messagebox.askokcancel(
-            TITLE, f"Install Quick Meaning Finder {__version__}?\n\nInstalled: {current}\n{folder}\n\n"
-            "QMF will close and restart. Models, saved terms and custom settings will be kept. "
+            TITLE, f"Install {APP_NAME} {__version__}?\n\nInstalled: {current}\n{folder}\n\n"
+            f"The app will close and restart as {APP_NAME}. Models, saved terms and custom settings will be kept. "
             "Open explanations will close. Save any you need first.", icon="info",
         ):
             return None
         if not lock.acquire_after_shutdown():
-            raise OSError("Exit QMF from its tray menu and run the installer again.")
+            raise OSError(f"Exit {APP_NAME} from its tray menu and run the installer again.")
         return upgrade(source, folder)
     except (OSError, ValueError, TypeError) as exc:
-        messagebox.showerror(TITLE, f"Could not update QMF.\n\n{exc}")
+        messagebox.showerror(TITLE, f"Could not update {APP_NAME}.\n\n{exc}")
         return None
     finally:
         lock.release()

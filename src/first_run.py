@@ -1,6 +1,7 @@
 """Graphical setup for the standalone Windows executable."""
 
 import ctypes
+import json
 from ctypes import wintypes
 from dataclasses import replace
 from pathlib import Path
@@ -17,17 +18,20 @@ import webbrowser
 
 from scripts.download_llm import MODEL_PRESETS, QWEN_9B
 
+from .branding import APP_NAME
 from . import __version__
 from .ai_setup import EngineDependencyError, prepare_ai
 from .app_icon import set_window_icon
 from .autostart import set_autostart
 from .config import (
     APP_ROOT, DEFAULT_INSTALL_FOLDER, MODELS_DIR, REGISTERED_INSTALL_FOLDER,
-    AppConfig, is_gguf, save_user_config,
+    AppConfig, is_gguf, save_user_config, update_user_config,
 )
 from .gpu_check import GPU, detect_gpus, preferred_gpu
 from .install_location import (
-    EXECUTABLE_NAME, UNINSTALLER_NAME, create_desktop_shortcut, install_executable, remember_install_folder,
+    RETAINED_CONFIG, UNINSTALLER_NAME, create_desktop_shortcut, has_retained_data,
+    install_executable, installed_executable,
+    remember_install_folder, setup_destination,
 )
 from .ui_style import BG_CARD, BODY_FONT, SEMIBOLD, style_dark_setup
 from .windows_theme import darken_window_frame, high_contrast_enabled
@@ -35,7 +39,7 @@ from .windows_theme import darken_window_frame, high_contrast_enabled
 
 VISUAL_CPP_DOWNLOADS = "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist"
 RECOMMENDED_MODEL = "qwen3.5-4b"
-SETUP_TITLE = "Quick Meaning Finder Setup"
+SETUP_TITLE = f"{APP_NAME} Setup"
 GA_ROOT = 2
 FLASHW_TRAY = 0x02
 FLASHW_TIMERNOFG = 0x0C
@@ -76,6 +80,35 @@ def _present_setup_result(window: tk.Tk) -> None:
     _user32.FlashWindowEx(ctypes.byref(flash))
 
 
+def retained_preferences(root: Path) -> dict:
+    """Validate a retained profile before installing binaries or replacing settings."""
+    from .updates import version
+
+    path = root / RETAINED_CONFIG
+    if path.resolve() != path or (root / "data" / "config.json").exists():
+        raise OSError("Check the installation folder. Its settings are redirected or already active.")
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(settings, dict) or not isinstance(settings.get("installed_version"), str):
+        raise ValueError("Cannot restore these settings. The saved file has been left in place.")
+    if version(settings["installed_version"]) > version(__version__):
+        raise ValueError("These settings need a newer installer.")
+    return settings
+
+
+def restore_preferences(root: Path) -> None:
+    settings = retained_preferences(root)
+    retained = root / RETAINED_CONFIG
+    active = root / "data" / "config.json"
+    if settings["installed_version"] != __version__:
+        update_user_config({"installed_version": __version__}, config_file=retained)
+    retained.rename(active)
+    try:
+        remember_install_folder(root)
+    except OSError:
+        active.rename(retained)
+        raise
+
+
 def run_first_setup(
     config: AppConfig, *, choose_folder: bool = False, parent: tk.Tk | None = None,
     apply_ai: Callable[[AppConfig], None] | None = None, enable_gpu: GPU | None = None,
@@ -111,22 +144,28 @@ def run_first_setup(
     content = ttk.Frame(window, padding=(24, 16))
     content.grid(sticky="nsew")
     content.columnconfigure(0, weight=1)
-    ttk.Label(content, text=f"Quick Meaning Finder {__version__}", style="SetupTitle.TLabel").grid(sticky="w")
+    ttk.Label(content, text=f"{APP_NAME} {__version__}", style="SetupTitle.TLabel").grid(sticky="w")
     recovering_installation = choose_folder and REGISTERED_INSTALL_FOLDER is not None
     installation = ttk.Frame(content)
     installation.grid(sticky="ew")
     instructions = "Choose your preferences. AI setup is optional on the next screen."
     if recovering_installation:
         instructions = "Setup couldn’t find the previous installation’s settings. Review the installation folder and options below."
-    ttk.Label(
+    setup_hint = ttk.Label(
         installation,
         text=instructions,
         wraplength=text_wrap,
         style="SetupHint.TLabel",
-    ).grid(sticky="w", pady=(4, 16))
+    )
+    setup_hint.grid(sticky="w", pady=(4, 16))
 
     controls = []
     suggested_folder = DEFAULT_INSTALL_FOLDER if recovering_installation and not APP_ROOT.is_dir() else APP_ROOT
+    legacy_root = DEFAULT_INSTALL_FOLDER.parent / "QuickMeaningFinder"
+    if (choose_folder and not recovering_installation and not DEFAULT_INSTALL_FOLDER.exists()
+            and has_retained_data(legacy_root)
+            and not (legacy_root / "data" / "config.json").exists()):
+        suggested_folder = legacy_root
     install_folder = tk.StringVar(window, str(suggested_folder))
     if choose_folder:
         storage = ttk.LabelFrame(installation, text="Installation location", padding=(12, 8))
@@ -134,7 +173,7 @@ def run_first_setup(
         storage.columnconfigure(0, weight=1)
         ttk.Label(
             storage,
-            text="Choose where to install Quick Meaning Finder. A QMF folder will be created automatically.",
+            text=f"Choose a parent for the {APP_NAME} folder, or select a previous folder to reuse settings and Saved Terms.",
             wraplength=text_wrap,
         ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
         folder_entry = ttk.Entry(storage, textvariable=install_folder, state="readonly", width=44)
@@ -142,17 +181,17 @@ def run_first_setup(
 
         def browse() -> None:
             folder = filedialog.askdirectory(
-                parent=window, title="Choose where to create the QMF folder",
+                parent=window, title="Choose an installation location",
                 initialdir=Path(install_folder.get()).parent, mustexist=False,
             )
             if folder:
-                install_folder.set(str(Path(folder) / "QMF"))
+                install_folder.set(str(setup_destination(Path(folder))))
 
         browse_button = ttk.Button(storage, text="Browse…", command=browse)
         browse_button.grid(row=1, column=1)
         controls.append(browse_button)
 
-    modes = ttk.LabelFrame(installation, text="How would you like to use QMF?", padding=(12, 8))
+    modes = ttk.LabelFrame(installation, text=f"How would you like to use {APP_NAME}?", padding=(12, 8))
     modes.grid(sticky="ew", pady=(10, 12))
     mode = tk.StringVar(window, "hotkey")
     if config.auto_float_button:
@@ -166,12 +205,27 @@ def run_first_setup(
         choice = ttk.Radiobutton(modes, text=label, value=value, variable=mode)
         choice.grid(sticky="w", pady=2)
         controls.append(choice)
+    shortcut_hint = f"With local AI, press {config.ask_hotkey} to ask about selected text."
+    if config.selection_toggle_hotkey:
+        shortcut_hint += f" Press {config.selection_toggle_hotkey} to switch between selection buttons and keyboard only."
     ttk.Label(
         modes,
-        text=f"Shortcuts work in all modes. With local AI, press {config.ask_hotkey} to ask about selected text.",
+        text=shortcut_hint,
         wraplength=text_wrap,
         style="SetupHint.TLabel",
     ).grid(sticky="w", pady=(5, 0))
+
+    if choose_folder:
+        def show_restore_options(*_args) -> None:
+            if (Path(install_folder.get()) / RETAINED_CONFIG).is_file():
+                modes.grid_remove()
+                setup_hint.configure(text="Your previous settings and model choices will be restored. Review the launch options below.")
+            else:
+                modes.grid()
+                setup_hint.configure(text=instructions)
+
+        install_folder.trace_add("write", show_restore_options)
+        show_restore_options()
 
     start_on_sign_in = tk.BooleanVar(window, True)
     desktop_shortcut = tk.BooleanVar(window, False)
@@ -232,7 +286,7 @@ def run_first_setup(
         if path:
             if add_model and Path(path).resolve().parent == MODELS_DIR.resolve() and is_gguf(Path(path)):
                 local_file.set("")
-                status.set("This model is already in QMF. Select it from Change AI Model.")
+                status.set(f"This model is already in {APP_NAME}. Select it from Change AI Model.")
                 return
             status.set("")
             missing_message.set("")
@@ -273,9 +327,9 @@ def run_first_setup(
             choice.state(["disabled"])
         else:
             controls.append(choice)
-    download_hint = "QMF reuses models already downloaded to its models folder."
+    download_hint = f"{APP_NAME} reuses models already downloaded to its models folder."
     if installed:
-        download_hint = "Models already in your QMF models folder are grayed out."
+        download_hint = f"Models already in your {APP_NAME} models folder are grayed out."
     ttk.Label(
         panels["download"], text=download_hint,
         style="SetupHint.TLabel", wraplength=text_wrap,
@@ -288,7 +342,7 @@ def run_first_setup(
     browse_file.grid(row=0, column=1)
     controls.append(browse_file)
     ttk.Label(
-        local, text="Choose a chat or instruction-tuned GGUF. QMF reads it in place. Response quality varies by model.",
+        local, text=f"Choose a chat or instruction-tuned GGUF. {APP_NAME} reads it in place. Response quality varies by model.",
         style="SetupHint.TLabel", wraplength=text_wrap,
     ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(5, 0))
     if locate is not None:
@@ -311,7 +365,7 @@ def run_first_setup(
     checked = bool(enable_gpu or (preferred and (config.gpu_layers or not config.ai_enabled)))
     use_gpu = tk.BooleanVar(window, checked)
     ttk.Label(
-        acceleration, text="All model and engine downloads stay in your QMF installation folder.",
+        acceleration, text=f"All model and engine downloads stay in your {APP_NAME} installation folder.",
         style="SetupHint.TLabel", wraplength=text_wrap,
     ).grid(sticky="w", pady=(0, 5))
     if gpu:
@@ -364,21 +418,27 @@ def run_first_setup(
                 root.mkdir(parents=True, exist_ok=True)
                 if (root / "data" / "config.json").exists():
                     raise FileExistsError("This folder already contains a settings file. Choose another folder.")
+                target = installed_executable(root)
+                if preset == "restore":
+                    retained_preferences(root)
+                elif (root / RETAINED_CONFIG).exists():
+                    raise FileExistsError("Retained settings found. Restart setup to restore them.")
                 candidate.server_exe = root / "runtime" / "llama" / "llama-server.exe"
                 candidate.model_path = root / "models" / MODEL_PRESETS[RECOMMENDED_MODEL]["filename"]
                 candidate.auto_float_button = selection_mode != "hotkey"
                 candidate.instant_explain_mode = selection_mode == "instant"
-            candidate = prepare_ai(
-                candidate, root, preset, path, gpu if gpu_enabled else None, report, cancelled,
-                relocate=locate if preset == "local" else None,
-                manually_added=picked_file and preset == "local",
-            )
+            if preset != "restore":
+                candidate = prepare_ai(
+                    candidate, root, preset, path, gpu if gpu_enabled else None, report, cancelled,
+                    relocate=locate if preset == "local" else None,
+                    manually_added=picked_file and preset == "local",
+                )
             if choose_folder:
-                report("Installing Quick Meaning Finder")
+                report(f"Installing {APP_NAME}")
                 source = Path(sys.executable)
-                install_executable(source, root / EXECUTABLE_NAME)
+                install_executable(source, target)
                 install_executable(source, root / UNINSTALLER_NAME)
-            events.put(("ready", (root, candidate)))
+            events.put(("ready", (root, candidate, preset == "restore")))
         except Exception as error:
             if not cancelled.is_set():
                 traceback.print_exc()
@@ -416,7 +476,7 @@ def run_first_setup(
             wraplength=text_wrap,
         ).grid(sticky="w")
         launch_button = ttk.Button(
-            content, text="Launch Quick Meaning Finder", command=window.destroy, style="SetupPrimary.TButton",
+            content, text=f"Launch {APP_NAME}", command=window.destroy, style="SetupPrimary.TButton",
         )
         launch_button.grid(sticky="e", pady=(16, 0))
         launch_button.focus_set()
@@ -453,26 +513,29 @@ def run_first_setup(
             if event == "failed":
                 show_error(payload)
                 return
-            root, candidate = payload
+            root, candidate, restoring = payload
             try:
                 if apply_ai is not None:
                     apply_ai(candidate)
                     completed_root = root
                     window.destroy()
                     return
-                saved_config = save_user_config(candidate, root=root)
-                if choose_folder:
-                    try:
-                        remember_install_folder(root)
-                    except OSError:
-                        saved_config.unlink(missing_ok=True)
-                        raise
+                if restoring:
+                    restore_preferences(root)
+                else:
+                    saved_config = save_user_config(candidate, root=root)
+                    if choose_folder:
+                        try:
+                            remember_install_folder(root)
+                        except OSError:
+                            saved_config.unlink(missing_ok=True)
+                            raise
             except (OSError, ValueError) as error:
                 show_error(error)
                 return
             failures = []
             if choose_folder:
-                executable = root / EXECUTABLE_NAME
+                executable = installed_executable(root)
                 try:
                     set_autostart(start_on_sign_in.get(), executable=executable)
                 except OSError:
@@ -485,18 +548,31 @@ def run_first_setup(
                         traceback.print_exc()
                         failures.append("Couldn’t create the desktop shortcut. You can launch the app from its installation folder.")
             completed_root = root
-            if candidate.ai_enabled:
+            if restoring:
+                show_completion("Your previous settings and model choices were restored.")
+            elif candidate.ai_enabled:
                 show_completion(f"Selected model · {candidate.model_path.name}")
             else:
                 show_completion("Dictionary only · Set up AI anytime from the tray menu.")
             if failures:
-                messagebox.showwarning("Quick Meaning Finder installed", "\n\n".join(failures), parent=window)
+                messagebox.showwarning(f"{APP_NAME} installed", "\n\n".join(failures), parent=window)
             return
 
     def start() -> None:
         nonlocal worker
         root = Path(install_folder.get())
-        if choose_folder and installation.winfo_manager():
+        restoring = choose_folder and (root / RETAINED_CONFIG).is_file()
+        if restoring:
+            if not messagebox.askokcancel(
+                "Restore previous settings",
+                f"Reinstall {APP_NAME} in this folder?\n\n{root}\n\n"
+                "Your previous selection mode, settings and model paths will be restored. "
+                "The startup and desktop shortcut choices on this screen will apply. "
+                "Only continue if you trust the files in this folder.",
+                parent=window,
+            ):
+                return
+        elif choose_folder and installation.winfo_manager():
             installation.grid_remove()
             ai_page.grid()
             update_method()
@@ -504,6 +580,8 @@ def run_first_setup(
             start_button.configure(text="Install")
             return
         preset = model.get() if method.get() == "download" else method.get()
+        if restoring:
+            preset = "restore"
         if preset == "local" and not local_file.get():
             browse_model()
             if not local_file.get():

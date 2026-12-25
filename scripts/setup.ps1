@@ -9,7 +9,7 @@ $ErrorActionPreference = "Stop"
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $ProjectRoot
 
-Write-Host "=== Quick Meaning Finder: Environment Setup ===" -ForegroundColor Cyan
+Write-Host "=== TxtSense: Environment Setup ===" -ForegroundColor Cyan
 Write-Host "Project folder: $ProjectRoot"
 
 # 1. Create local folders inside this project so nothing touches C:\

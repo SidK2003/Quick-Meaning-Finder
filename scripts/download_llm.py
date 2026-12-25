@@ -77,7 +77,7 @@ MODEL_PRESETS = {
     },
 }
 
-USER_AGENT = "QuickMeaningFinder-Downloader/1.0"
+USER_AGENT = "TxtSense-Downloader/1.0"
 SETUP_MODEL_PRESETS = ("qwen3.5-2b", "qwen3.5-4b", QWEN_9B)
 DownloadProgress = Callable[[str, int, int], None]
 

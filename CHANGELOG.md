@@ -1,6 +1,16 @@
 # Changelog
 
-## v1.7.2 (unreleased)
+## v1.8.0
+
+**Quick Meaning Finder is now TxtSense**
+
+Run `installTxtSense.exe` to update without uninstalling first. New Windows installations use `TxtSense.exe`. Existing installations keep their folders, launchers, shortcuts, settings, models and Saved Terms. Older links to `installQMF.exe` deliver the same installer. Run only one.
+
+Uninstall now asks whether to keep downloaded models, the AI engine and settings. Choose **Yes** and reinstall in the same folder to restore them. Saved Terms and external models survive either uninstall option.
+
+**Selection shortcuts**
+
+Press **Ctrl+Space** to switch between selection buttons and keyboard-only mode. This replaces the Ctrl+Alt+Shift+Space shortcut for Instant Explain. Automatic explanations remain available in the tray. Change or disable the new shortcut with `selection_toggle_hotkey` in Advanced Settings.
 
 **Popup actions**
 
@@ -11,6 +21,7 @@ Copy Answer, Copy Selected Text, Save, Retry with AI and Follow Up now share one
 - Cards fade in with a slight upward movement and fade out when dismissed. Fast dictionary results can settle to their final height before the card appears.
 - Action icons light up gently on hover. In Explain, clicking **Follow Up** reveals the input and Send button together. In Ask, the input is ready immediately.
 - Newly sent questions briefly appear in gold in both Ask and Explain. Turning off Windows animation effects disables these transitions.
+- Animated Explain and Ask popups stay off the Windows taskbar, including when pinned.
 
 **Popup source labels**
 
@@ -22,13 +33,9 @@ With English selected and local AI set up, highlight a word, phrase or short sen
 
 English highlights still get plain-language explanations. Passage summaries, Ask, follow-ups and other language settings are unchanged. This update uses the existing local AI model and requires no extra download.
 
-## v1.7.1 (UI preview included in v1.7.2)
-
 **Dark theme and readability improvements**
 
 Setup, the language picker, popup cards and Saved Terms now share a refreshed dark theme with updated fonts, spacing and clearer keyboard focus indicators.
-
-### Additional fixes in the v1.7.1 UI preview
 
 - Fixed a Windows issue where typing after opening **Ask** could send keystrokes to the previous app.
 - Shortened long card titles and adjusted the two-line selection preview in **Ask** to keep it from wrapping onto a third line.

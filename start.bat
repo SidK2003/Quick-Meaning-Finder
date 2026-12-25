@@ -41,10 +41,10 @@ if "%NEED_SETUP%"=="0" (
     exit /b 0
 )
 
-title Quick Meaning Finder - Settings
+title TxtSense - Settings
 echo.
 echo ====================================================================
-echo   Quick Meaning Finder - Setup ^& Launch
+echo   TxtSense - Setup ^& Launch
 echo ====================================================================
 echo   All libraries, AI runtime, models, and cache stay strictly inside:
 echo   "%PROJECT_ROOT%"

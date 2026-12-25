@@ -27,11 +27,11 @@ def get_autostart_command(project_root: Path | None = None, *, executable: Path 
     if IS_FROZEN:
         executable = Path(sys.executable)
         if REGISTERED_INSTALL_FOLDER is not None:
-            from .install_location import EXECUTABLE_NAME
+            from .install_location import installed_executable
 
-            installed_executable = REGISTERED_INSTALL_FOLDER / EXECUTABLE_NAME
-            if installed_executable.is_file():
-                executable = installed_executable
+            target = installed_executable(REGISTERED_INSTALL_FOLDER)
+            if target.is_file():
+                executable = target
         return f'"{executable}" --autostart'
     root = (project_root or PROJECT_ROOT).resolve()
     pythonw_exe = root / ".venv" / "Scripts" / "pythonw.exe"

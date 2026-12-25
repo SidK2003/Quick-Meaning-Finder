@@ -1,5 +1,5 @@
 """
-launch_app.py — Launches Quick Meaning Finder cleanly from any working directory.
+launch_app.py — Launches TxtSense cleanly from any working directory.
 
 Used by `start.bat`, Windows Auto-Start (registry Run key), and `onboarding.py`.
 Ensures `PROJECT_ROOT` is on `sys.path`, `cwd` is `PROJECT_ROOT`, and temp/cache

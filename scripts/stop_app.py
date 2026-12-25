@@ -54,7 +54,7 @@ def main() -> int:
             path = server.parent / folder / server.name
             if path.is_file():
                 stop_bundled_server(path)
-        print("[ok] Quick Meaning Finder is stopped.")
+        print("[ok] TxtSense is stopped.")
         return 0
     except (OSError, subprocess.CalledProcessError) as err:
         print(f"[error] Could not finish shutdown: {err}", file=sys.stderr)

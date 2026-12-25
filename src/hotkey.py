@@ -118,6 +118,7 @@ class GlobalHotkeyListener:
         self.modifiers, self.vk = parse_hotkey(hotkey_str)
         self.callback = callback
         self._additional_hotkey = additional_hotkey
+        self.additional_registered = False
         self._on_key_down = on_key_down
         self._key_proc = HOOKPROC(self._keyboard_proc)
         self._registered = False
@@ -225,6 +226,7 @@ class GlobalHotkeyListener:
             modifiers, vk = parse_hotkey(hotkey)
             if user32.RegisterHotKey(None, self.ADDITIONAL_HOTKEY_ID, modifiers, vk):
                 additional_callback = callback
+                self.additional_registered = True
             else:
                 print(f"[warning] Could not register '{hotkey}' (Win32 error {ctypes.get_last_error()}).")
         self._dismissed_modifiers.clear()
@@ -257,4 +259,5 @@ class GlobalHotkeyListener:
                 self._registered = False
             if additional_callback is not None:
                 user32.UnregisterHotKey(None, self.ADDITIONAL_HOTKEY_ID)
+                self.additional_registered = False
             self._thread_id = None

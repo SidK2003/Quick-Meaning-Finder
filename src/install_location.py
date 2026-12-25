@@ -8,18 +8,33 @@ import shutil
 import tempfile
 import winreg
 
+from .branding import APP_NAME, EXECUTABLE_NAME, LEGACY_LAUNCHERS, LEGACY_NAME
 
-EXECUTABLE_NAME = "QMF.exe"
 UNINSTALLER_NAME = "Uninstall.exe"
+RETAINED_CONFIG = "data/txtsense-settings.json"
+# Stable across upgrades, including installations on custom drives.
 INSTALL_KEY = r"Software\QuickMeaningFinder"
 INSTALL_VALUE = "InstallFolder"
 
 
 def installed_executable(folder: Path) -> Path:
-    """Keep pre-1.6 shortcuts and Run entries pointing to the same executable."""
-    current = folder / EXECUTABLE_NAME
-    legacy = folder / "QuickMeaningFinder.exe"
-    return legacy if not current.exists() and legacy.is_file() else current
+    """Preserve the exact target of existing shortcuts and startup commands."""
+    candidates = (folder / name for name in (EXECUTABLE_NAME, *LEGACY_LAUNCHERS))
+    matches = [path for path in candidates if path.exists()]
+    if len(matches) > 1:
+        raise OSError("Multiple app launchers found. Check the installation folder before continuing.")
+    return matches[0] if matches else folder / EXECUTABLE_NAME
+
+
+def has_retained_data(folder: Path) -> bool:
+    return (folder / RETAINED_CONFIG).is_file() or (folder / "data" / "saved_terms.db").is_file()
+
+
+def setup_destination(folder: Path) -> Path:
+    """Browse normally selects a parent. Allow an exact retained installation too."""
+    if has_retained_data(folder) or folder.name.casefold() == APP_NAME.casefold():
+        return folder
+    return folder / APP_NAME
 
 
 def installed_folder() -> Path | None:
@@ -82,7 +97,7 @@ def create_desktop_shortcut(executable: Path) -> Path:
         if not desktop:
             raise FileNotFoundError("Windows could not find the user's desktop folder.")
         for number in count(1):
-            name = "Quick Meaning Finder" if number == 1 else f"Quick Meaning Finder ({number})"
+            name = APP_NAME if number == 1 else f"{APP_NAME} ({number})"
             path = Path(desktop) / f"{name}.lnk"
             shortcut = shell.CreateShortcut(str(path))
             if path.exists():
@@ -91,7 +106,7 @@ def create_desktop_shortcut(executable: Path) -> Path:
                 continue
             shortcut.TargetPath = str(executable)
             shortcut.WorkingDirectory = str(executable.parent)
-            shortcut.Description = "Quick Meaning Finder"
+            shortcut.Description = APP_NAME
             shortcut.Save()
             return path
     except COMError as error:
@@ -108,8 +123,9 @@ def remove_desktop_shortcuts(executable: Path) -> None:
         desktop = shell.SpecialFolders.Item("Desktop")
         if not desktop:
             return
-        for path in Path(desktop).glob("Quick Meaning Finder*.lnk"):
-            if not re.fullmatch(r"Quick Meaning Finder(?: \(\d+\))?\.lnk", path.name, re.IGNORECASE):
+        labels = "|".join(map(re.escape, (APP_NAME, LEGACY_NAME)))
+        for path in Path(desktop).glob("*.lnk"):
+            if not re.fullmatch(rf"(?:{labels})(?: \(\d+\))?\.lnk", path.name, re.IGNORECASE):
                 continue
             try:
                 target = shell.CreateShortcut(str(path)).TargetPath
@@ -118,4 +134,4 @@ def remove_desktop_shortcuts(executable: Path) -> None:
             if target and Path(target).resolve() == executable.resolve():
                 path.unlink(missing_ok=True)
     except COMError as error:
-        raise OSError("Windows could not check the desktop for Quick Meaning Finder shortcuts.") from error
+        raise OSError(f"Windows could not check the desktop for {APP_NAME} shortcuts.") from error

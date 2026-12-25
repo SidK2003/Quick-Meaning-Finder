@@ -56,6 +56,12 @@ def check_popup_motion(manager):
 
     root = manager.root
 
+    def check_card_style(hwnd):
+        # Check the actual Windows wrapper. Tk can rewrite its styles on alpha changes.
+        style = ui._user32.GetWindowLongPtrW(hwnd, ui.GWL_EXSTYLE)
+        assert style & ui.WS_EX_TOOLWINDOW, hex(style)
+        assert not style & ui.WS_EX_NOACTIVATE, hex(style)
+
     def advance(ms):
         clock.return_value += ms / 1000
         done = tk.BooleanVar(root)
@@ -67,6 +73,7 @@ def check_popup_motion(manager):
         manager.post_open_card(i, "short", 100, 100, "Loading", ask=ask)
         manager._poll_queue()
         root.update()
+        check_card_style(manager._active._popup_hwnd)
         return manager._active
 
     with (patch.object(ui, "client_animations_enabled", return_value=True) as system,
@@ -85,11 +92,13 @@ def check_popup_motion(manager):
         assert win.attributes("-alpha") == 1 and win.winfo_y() == y - card._rise
         assert root.focus_get() == card._follow_up_entry
         hwnd = card._popup_hwnd
+        check_card_style(hwnd)
         card.close_popup()
         assert manager._active is None and manager._fading is win
         advance(45)
         assert 0 < win.attributes("-alpha") < 0.8 and win.attributes("-disabled")
         assert ui._user32.GetWindowLongPtrW(hwnd, ui.GWL_EXSTYLE) & ui.WS_EX_TRANSPARENT
+        assert ui._user32.GetWindowLongPtrW(hwnd, ui.GWL_EXSTYLE) & ui.WS_EX_TOOLWINDOW
         advance(60)
         assert not win.winfo_exists() and manager._fading is None
 
@@ -109,6 +118,7 @@ def check_popup_motion(manager):
         assert 0 < win.attributes("-alpha") < 0.15
         advance(120)
         assert win.attributes("-alpha") == 1 and win.winfo_height() == height
+        check_card_style(card._popup_hwnd)
 
         with patch.object(manager, "_on_follow_up", return_value=59):
             for ask in (False, True):
@@ -208,6 +218,7 @@ def check_popup_motion(manager):
         pinned._toggle_pin()
         assert pinned._popup.attributes("-alpha") == 1
         assert pinned._transition.job is None
+        check_card_style(pinned._popup_hwnd)
         pinned.close_popup()
         advance(150)
 
@@ -697,14 +708,172 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(self.app.read_bytes(), b"new")
         self.assertEqual(self.uninstall.read_bytes(), b"new")
         data = json.loads(self.config.read_text())
+        self.assertEqual(data["selection_toggle_hotkey"], "Ctrl+Space")
         self.assertEqual((data["max_tokens"], data["context_size"]), (480, 4096))
         self.assertEqual((data["idle_unload_seconds"], data["custom"]), (90, "keep"))
+
+    def test_upgrade_preserves_disabled_or_custom_selection_toggle(self):
+        from src.updates import upgrade
+        for value in ("", "Ctrl+Alt+B"):
+            self.config.write_text(json.dumps({"selection_toggle_hotkey": value}))
+            upgrade(self.source, self.root)
+            self.assertEqual(json.loads(self.config.read_text())["selection_toggle_hotkey"], value)
 
     def test_legacy_path(self):
         from src.updates import upgrade
         legacy = self.app.rename(self.root / "QuickMeaningFinder.exe")
         self.assertEqual(upgrade(self.source, self.root), legacy)
         self.assertEqual(legacy.read_bytes(), b"new")
+
+    def test_txtsense_upgrade_and_startup_targets(self):
+        from src import autostart
+        from src.install_location import installed_executable
+        from src.updates import upgrade
+
+        installer = self.source.rename(self.root / "installTxtSense.exe")
+        app = self.app
+        for name in ("QuickMeaningFinder.exe", "QMF.exe", "TxtSense.exe"):
+            app = app.rename(self.root / name)
+            with self.subTest(name=name), patch.object(autostart, "IS_FROZEN", True), patch.object(
+                autostart, "REGISTERED_INSTALL_FOLDER", self.root
+            ):
+                self.assertEqual(upgrade(installer, self.root), app)
+                self.assertEqual(installed_executable(self.root), app)
+                self.assertEqual(autostart.get_autostart_command(), f'"{app}" --autostart')
+
+    def test_multiple_launchers_block_upgrade(self):
+        from src.updates import upgrade
+
+        other = self.root / "TxtSense.exe"
+        other.write_bytes(b"other")
+        with self.assertRaises(OSError):
+            upgrade(self.source, self.root)
+        self.assertEqual(other.read_bytes(), b"other")
+        self.assertEqual(self.app.read_bytes(), b"old")
+        self.assertEqual(self.uninstall.read_bytes(), b"old uninstall")
+
+    def test_new_folder_and_reinstall_with_retained_terms(self):
+        from src.install_location import installed_executable, setup_destination
+
+        parent = self.root / "custom folder"
+        fresh = parent / "TxtSense"
+        self.assertEqual(setup_destination(parent), fresh)
+        self.assertEqual(setup_destination(fresh), fresh)
+        self.assertEqual(installed_executable(fresh), fresh / "TxtSense.exe")
+        retained = parent / "QMF"
+        (retained / "data").mkdir(parents=True)
+        (retained / "data" / "saved_terms.db").touch()
+        self.assertEqual(setup_destination(retained), retained)
+
+    def test_upgrade_refreshes_only_stock_restart_note(self):
+        from src.config import CONFIG_RESTART_NOTE
+        from src.updates import upgrade
+
+        old = "After saving edits, choose Exit from the Quick Meaning Finder tray menu and relaunch the app."
+        for note, expected in ((old, CONFIG_RESTART_NOTE), ("custom", "custom")):
+            self.config.write_text(json.dumps({"_note": note, "custom": "keep"}))
+            upgrade(self.source, self.root)
+            updated = json.loads(self.config.read_text())
+            self.assertEqual(updated["_note"], expected)
+            self.assertEqual(updated["custom"], "keep")
+
+    def test_cleanup_checks_shortcut_label_and_target(self):
+        from src.install_location import remove_desktop_shortcuts
+
+        names = ("Quick Meaning Finder (2).lnk", "TxtSense.lnk", "TxtSense (3).lnk", "My shortcut.lnk")
+        links = [self.root / name for name in names]
+        for link in links:
+            link.touch()
+        with patch("comtypes.client.CreateObject") as create:
+            shell = create.return_value
+            shell.SpecialFolders.Item.return_value = str(self.root)
+            from unittest.mock import Mock
+            shell.CreateShortcut.side_effect = lambda path: Mock(
+                TargetPath=str(self.source if Path(path) == links[2] else self.app))
+            remove_desktop_shortcuts(self.app)
+        self.assertEqual([link.exists() for link in links], [False, False, True, True])
+
+    def test_app_status_aliases(self):
+        from src.llm_client import app_status_reply
+
+        for alias in ("TxtSense", "TXTSENSE", "QMF", "Quick Meaning Finder"):
+            self.assertEqual(app_status_reply(f"Will {alias} support Wikipedia?"),
+                             "TxtSense currently offers local explanations. Wikipedia lookup is unavailable.")
+        self.assertIsNone(app_status_reply("Will OtherTxtSense support Wikipedia?"))
+
+    def test_keep_reinstall_and_full_remove(self):
+        from src import __version__, first_run, uninstall
+        from src.install_location import RETAINED_CONFIG, setup_destination
+        from src.saved_terms import SavedTermsStore
+
+        model = self.root / "models" / next(iter(uninstall.MODEL_PRESETS.values()))["filename"]
+        model.parent.mkdir()
+        model.write_bytes(b"GGUF-managed")
+        external = self.root / "outside.gguf"
+        external.write_bytes(b"GGUF-external")
+        engine = self.root / "runtime" / "llama" / "cpu" / "test.dll"
+        engine.parent.mkdir(parents=True)
+        engine.touch()
+        terms = SavedTermsStore(self.config.with_name("saved_terms.db"))
+        terms.save("test", "definition", source="Dictionary")
+        entries = terms.list()
+        settings = {"installed_version": __version__, "model_path": str(external),
+                    "custom": {"keep": True}, "explanation_language": "de"}
+        self.config.write_text(json.dumps(settings))
+        cache = self.config.with_name("cache.db")
+        cache.touch()
+        retained = self.root / RETAINED_CONFIG
+        uninstall._remove_app_files(self.root, keep_settings=True)
+        self.assertFalse(self.app.exists() or self.config.exists() or cache.exists())
+        self.assertEqual(json.loads(retained.read_text()), settings)
+        self.assertEqual(setup_destination(self.root), self.root)
+        self.assertEqual(model.read_bytes(), b"GGUF-managed")
+        self.assertTrue(engine.exists())
+        self.assertEqual(terms.list(), entries)
+
+        with patch.object(first_run, "remember_install_folder", side_effect=PermissionError):
+            with self.assertRaises(PermissionError):
+                first_run.restore_preferences(self.root)
+        self.assertFalse(self.config.exists())
+        self.assertEqual(json.loads(retained.read_text()), settings)
+        with patch.object(first_run, "remember_install_folder") as remember:
+            first_run.restore_preferences(self.root)
+            remember.assert_called_once_with(self.root)
+        self.assertEqual(json.loads(self.config.read_text()), settings)
+        self.assertFalse(retained.exists())
+        uninstall._remove_app_files(self.root, keep_settings=False)
+        self.assertFalse(self.config.exists() or model.exists() or engine.exists())
+        self.assertEqual(external.read_bytes(), b"GGUF-external")
+        self.assertEqual(terms.list(), entries)
+
+    def test_retained_settings_are_never_overwritten_or_downgraded(self):
+        from src.first_run import restore_preferences
+        from src.install_location import RETAINED_CONFIG, setup_destination
+        from src.uninstall import _remove_app_files
+
+        retained = self.root / RETAINED_CONFIG
+        retained.write_text('{"installed_version":"99.0.0"}')
+        with self.assertRaises(FileExistsError):
+            _remove_app_files(self.root, keep_settings=True)
+        self.assertTrue(self.app.exists() and self.config.exists())
+        self.config.unlink()
+        self.assertEqual(setup_destination(self.root), self.root)
+        for contents in ('{"installed_version":"99.0.0"}', '[]', 'bad json'):
+            retained.write_text(contents)
+            with self.assertRaises(ValueError):
+                restore_preferences(self.root)
+            self.assertFalse(self.config.exists())
+            self.assertEqual(retained.read_text(), contents)
+
+    def test_cancel_keep_prompt_leaves_installation_running(self):
+        from src import uninstall
+        with patch.object(uninstall, "installed_folder", return_value=self.root), \
+                patch.object(sys, "executable", str(self.uninstall)), \
+                patch.object(uninstall, "_message", side_effect=[6, 2]), \
+                patch.object(uninstall, "SingleInstanceLock") as lock:
+            self.assertEqual(uninstall.main(), 0)
+            lock.assert_not_called()
+        self.assertTrue(self.app.exists() and self.config.exists())
 
     def test_failed_commit(self):
         from src.updates import upgrade

@@ -29,19 +29,28 @@ jobs:
         run: |
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'qmf-smoke-profile'
           $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
-          $Executable = (Resolve-Path 'dist/installQMF.exe').Path
-          $Process = Start-Process -FilePath $Executable -ArgumentList '--autostart' -WindowStyle Hidden -PassThru
-          if (-not $Process.WaitForExit(30000)) {
-              $Process.Kill()
-              throw 'The standalone executable did not finish startup.'
+          $installers = @('dist/installTxtSense.exe', 'dist/installQMF.exe')
+          if ((Get-FileHash $installers[0]).Hash -ne (Get-FileHash $installers[1]).Hash) {
+            throw 'The compatibility installer differs from the TxtSense installer.'
           }
-          if ($Process.ExitCode -ne 0 -or (Test-Path (Join-Path $env:LOCALAPPDATA 'QuickMeaningFinder'))) {
-              throw "The standalone executable failed startup (exit code $($Process.ExitCode))."
+          foreach ($file in $installers) {
+            $Executable = (Resolve-Path $file).Path
+            $Process = Start-Process -FilePath $Executable -ArgumentList '--autostart' -WindowStyle Hidden -PassThru
+            if (-not $Process.WaitForExit(30000)) {
+                $Process.Kill()
+                throw 'The standalone executable did not finish startup.'
+            }
+            if ($Process.ExitCode -ne 0 -or (Test-Path (Join-Path $env:LOCALAPPDATA 'TxtSense')) -or
+                (Test-Path (Join-Path $env:LOCALAPPDATA 'QuickMeaningFinder'))) {
+                throw "The standalone executable failed startup (exit code $($Process.ExitCode))."
+            }
           }
       - uses: actions/upload-artifact@v6
         with:
-          name: QuickMeaningFinder-Windows-x64
-          path: dist/installQMF.exe
+          name: TxtSense-Windows-x64
+          path: |
+            dist/installTxtSense.exe
+            dist/installQMF.exe
           if-no-files-found: error
 
   draft-release:
@@ -53,9 +62,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@v7
         with:
-          name: QuickMeaningFinder-Windows-x64
+          name: TxtSense-Windows-x64
       - name: Attach the installer to a draft release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
-        run: gh release create "$RELEASE_TAG" installQMF.exe --draft --verify-tag --generate-notes --repo "$GITHUB_REPOSITORY"
+        run: gh release create "$RELEASE_TAG" installTxtSense.exe installQMF.exe --draft --verify-tag --generate-notes --repo "$GITHUB_REPOSITORY"

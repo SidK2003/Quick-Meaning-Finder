@@ -75,7 +75,7 @@ def run():
     original = window("original")
     source = window("selected text")
     replacement = window("newer copy")
-    owner = window("Quick Meaning Finder")
+    owner = window("TxtSense")
     html_fmt = require(register("HTML Format"))
     effect_fmt = require(register("Preferred DropEffect"))
     rtf_fmt = require(register("Rich Text Format"))

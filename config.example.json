@@ -1,5 +1,5 @@
 {
-  "_note": "After saving edits, choose Exit from the Quick Meaning Finder tray menu and relaunch the app.",
+  "_note": "After saving edits, choose Exit from the TxtSense tray menu and relaunch the app.",
   "ai_enabled": true,
   "ai_hint_seen": false,
   "model_path": "models/Qwen3.5-2B-Q4_K_M.gguf",
@@ -16,6 +16,7 @@
   "idle_unload_seconds": 240,
   "hotkey": "Ctrl+Shift+Space",
   "ask_hotkey": "Ctrl+Alt+Space",
+  "selection_toggle_hotkey": "Ctrl+Space",
   "auto_float_button": true,
   "instant_explain_mode": false,
   "float_button_timeout_ms": 3500,

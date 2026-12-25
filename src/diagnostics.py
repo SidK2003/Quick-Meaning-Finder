@@ -7,6 +7,7 @@ import sys
 import winreg
 
 from scripts.download_llm import MODEL_PRESETS
+from .branding import APP_NAME
 from . import __version__
 from .config import AppConfig, MODELS_DIR
 from .gpu_check import GPU, engine_backend
@@ -74,7 +75,7 @@ def engine_version(server: Path) -> str:
 
 def report(config: AppConfig, devices: list[GPU], selected: GPU | None, loaded: bool, verified: bool) -> str:
     windows = sys.getwindowsversion()
-    lines = [f"Quick Meaning Finder {__version__}", f"Windows build: {windows.build}"]
+    lines = [f"{APP_NAME} {__version__}", f"Windows build: {windows.build}"]
     if config.ai_enabled:
         model = next((item["name"] for item in MODEL_PRESETS.values()
                       if MODELS_DIR / item["filename"] == config.model_path), "Local GGUF")

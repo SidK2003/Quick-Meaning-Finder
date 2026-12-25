@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# run.ps1 — Launch Quick Meaning Finder using the local D-drive environment
+# run.ps1 — Launch TxtSense using the local D-drive environment
 # ==============================================================================
 
 $ProjectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path

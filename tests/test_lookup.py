@@ -81,6 +81,16 @@ class LookupTests(unittest.TestCase):
     def budgets(self):
         return [json.loads(req.kwargs["body"])["max_tokens"] for req in self.conn.request.call_args_list]
 
+    def test_old_app_status_cache_display(self):
+        self.term = "Will QMF support Wikipedia?"
+        old = "Quick Meaning Finder currently offers local explanations. Wikipedia lookup is unavailable."
+        self.app.cache.put(self.term, self.cache_model(), old)
+        self.lookup()
+        self.app.popup.post_lookup_result.assert_called_once_with(
+            1, old.replace("Quick Meaning Finder", "TxtSense"), "Cached AI", source="TxtSense")
+        self.assertEqual(self.app.cache.get(self.term, self.cache_model()), old)
+        self.app.server.ensure_running.assert_not_called()
+
     def test_disabled_ai_uses_dictionary_then_cache_and_shows_setup_on_miss(self):
         del self.app._ai_action
         self.app.config.ai_enabled = False

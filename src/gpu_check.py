@@ -7,6 +7,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
+from .branding import APP_NAME
 from .config import AppConfig, IS_FROZEN, PROJECT_ROOT, RUNTIME_DIR
 
 
@@ -61,7 +62,7 @@ def unpack_engine(folder: Path, backend: str) -> None:
                     continue
                 archive.extract(name, folder)
     except BadZipFile as error:
-        raise OSError("The bundled AI engine is damaged. Reinstall QMF.") from error
+        raise OSError(f"The bundled AI engine is damaged. Reinstall {APP_NAME}.") from error
 
 
 def vulkan_devices() -> list[GPU]:

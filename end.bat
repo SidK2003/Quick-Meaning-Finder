@@ -9,7 +9,7 @@ if not exist "%PROJECT_ROOT%\.cache\tmp" mkdir "%PROJECT_ROOT%\.cache\tmp" >nul 
 set "TMP=%PROJECT_ROOT%\.cache\tmp"
 set "TEMP=%PROJECT_ROOT%\.cache\tmp"
 
-title Quick Meaning Finder - Stopping
+title TxtSense - Stopping
 
 set "QUIET=0"
 for %%A in (%*) do (

@@ -10,6 +10,7 @@ from typing import Callable
 
 from PIL import Image, ImageDraw, ImageTk
 
+from .branding import APP_NAME
 from .windows_theme import darken_window_frame, high_contrast_enabled
 from .app_icon import set_window_icon
 from .saved_terms import SavedTerm, SavedTermsStore, SavedTermsView
@@ -68,7 +69,7 @@ class SavedTermsWindow:
         self.window = window = tk.Toplevel(root, background=BG_CARD)
         window.withdraw()
         set_window_icon(window)
-        window.title("Saved Terms | Quick Meaning Finder")
+        window.title(f"Saved Terms | {APP_NAME}")
         def style_title_bar(event: tk.Event) -> None:
             if event.widget is window and not high_contrast_enabled():
                 darken_window_frame(int(window.wm_frame(), 0))

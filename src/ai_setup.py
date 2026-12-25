@@ -1,4 +1,4 @@
-"""Prepare a candidate AI configuration before committing it to QMF."""
+"""Prepare a candidate AI configuration before committing it to TxtSense."""
 
 from contextlib import closing
 from dataclasses import replace

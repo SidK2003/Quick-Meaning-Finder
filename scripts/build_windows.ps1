@@ -20,10 +20,13 @@ try {
     $Engines = & $Python -c 'from scripts.prepare_engines import BUNDLE; print(BUNDLE)'
 
     $IconArtwork = Join-Path $PWD 'assets/app_icon1.png'
-    $Icon = Join-Path $env:PYINSTALLER_CONFIG_DIR 'QuickMeaningFinder.ico'
+    $Icon = Join-Path $env:PYINSTALLER_CONFIG_DIR 'TxtSense.ico'
     & $Python -c 'import sys; from src.app_icon import load_app_icon; load_app_icon().save(sys.argv[1])' $Icon
     if ($LASTEXITCODE -ne 0) { throw "Could not create the application icon." }
 
+    $AppName = & $Python -c 'from src.branding import APP_NAME; print(APP_NAME)'
+    if ($LASTEXITCODE -ne 0) { throw "Could not determine app name." }
+    $Installer = "install$AppName"
     $Version = & $Python -c 'from src import __version__; print(__version__)'
     if ($LASTEXITCODE -ne 0) { throw "Could not determine app version." }
     $VersionParts = (($Version -split '-')[0] -replace '\.', ',') + ',0'
@@ -33,15 +36,15 @@ VSVersionInfo(
   ffi=FixedFileInfo(filevers=($VersionParts), prodvers=($VersionParts),
                     mask=63, flags=0, OS=0x40004, fileType=1, subtype=0, date=(0, 0)),
   kids=[StringFileInfo([StringTable('040904b0', [
-    StringStruct('ProductName', 'Quick Meaning Finder'),
-    StringStruct('FileDescription', 'Quick Meaning Finder'),
+    StringStruct('ProductName', '$AppName'),
+    StringStruct('FileDescription', '$AppName'),
     StringStruct('ProductVersion', '$Version'),
     StringStruct('FileVersion', '$Version')
   ])]), VarFileInfo([VarStruct('Translation', [1033, 1200])])])
 "@ | Set-Content -LiteralPath $VersionFile -Encoding ASCII
 
     & $Python -m PyInstaller --noconfirm --clean --onefile --windowed `
-        --name installQMF --version-file $VersionFile --icon $Icon --paths . `
+        --name $Installer --version-file $VersionFile --icon $Icon --paths . `
         --add-data "$DictionaryAssets;assets/wordnet" `
         --add-data "$Engines;assets" `
         --add-data "$IconArtwork;assets" `
@@ -50,6 +53,8 @@ VSVersionInfo(
         --specpath .cache/pyinstaller --workpath .cache/pyinstaller/build `
         --distpath $OutputDirectory scripts/windows_app.py
     if ($LASTEXITCODE -ne 0) { throw "The Windows executable build failed." }
+    # Keep existing latest/download/installQMF.exe links usable.
+    Copy-Item -LiteralPath (Join-Path $OutputDirectory "$Installer.exe") -Destination (Join-Path $OutputDirectory 'installQMF.exe') -Force
 } finally {
     Pop-Location
 }

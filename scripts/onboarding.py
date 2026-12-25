@@ -2,7 +2,7 @@
 onboarding.py — Interactive setup and preferences wizard run inside the terminal by `start.bat`.
 
 Guides the user through:
-1. Brief intro explaining how Quick Meaning Finder works.
+1. Brief intro explaining how TxtSense works.
 2. Setting up `llama-server` (GPU or CPU) in `runtime/` and showing the compute mode.
 3. Choosing a local model and downloading it to `models/` if needed.
 4. Saved preferences (Windows Auto-Start, Auto Floating Button, Instant Explain Mode) +
@@ -75,7 +75,7 @@ def _ask_model(current_path: Path) -> Path:
 
 
 def _launch_background() -> None:
-    """Start Quick Meaning Finder detached in the system tray (zero console clutter)."""
+    """Start TxtSense detached in the system tray (zero console clutter)."""
     pythonw = PROJECT_ROOT / ".venv" / "Scripts" / "pythonw.exe"
     if not pythonw.exists():
         pythonw = PROJECT_ROOT / ".venv" / "Scripts" / "python.exe"
@@ -107,12 +107,12 @@ def run_onboarding(no_launch: bool = False) -> int:
     cfg = load_config()
 
     if ONBOARDED_MARKER.exists():
-        print("Quick Meaning Finder settings")
+        print("TxtSense settings")
         print("Press Enter to keep each current choice.")
     else:
         print()
         print("=" * 68)
-        print("  Quick Meaning Finder — First-Time Setup & Walkthrough")
+        print("  TxtSense — First-Time Setup & Walkthrough")
         print("=" * 68)
         print("  What this app does:")
         print("  - Highlight any word, phrase, or sentence anywhere on Windows")
@@ -168,7 +168,7 @@ def run_onboarding(no_launch: bool = False) -> int:
     print()
 
     enable_autostart = _ask_yes_no(
-        "1) Start Quick Meaning Finder automatically when Windows boots?\n"
+        "1) Start TxtSense automatically when Windows boots?\n"
         "   (Only the lightweight tray listener starts; the AI model stays unloaded)",
         default=is_autostart_enabled(PROJECT_ROOT),
     )
@@ -211,6 +211,8 @@ def run_onboarding(no_launch: bool = False) -> int:
             print("   -> Auto Floating Button: PAUSED (hotkey only)")
             print(f"   -> How to use: Select any text with your cursor and press the hotkey ({hotkey_hint}).")
     cfg.auto_float_button = enable_float
+    if cfg.selection_toggle_hotkey:
+        print(f"   -> Press {cfg.selection_toggle_hotkey} to switch between selection buttons and keyboard only.")
 
     # Persist config + onboarding marker strictly inside data/
     if USER_CONFIG_FILE.exists():
@@ -245,7 +247,7 @@ def run_onboarding(no_launch: bool = False) -> int:
             print("[Restart] Stopping previous instance to apply updated settings...")
             if stop_running_app() != 0:
                 return 1
-        print("[Launch] Starting Quick Meaning Finder in the system tray...")
+        print("[Launch] Starting TxtSense in the system tray...")
         _launch_background()
         print()
         print("All set! Look for the magnifying-glass icon in your Windows system tray.")
@@ -255,7 +257,7 @@ def run_onboarding(no_launch: bool = False) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Interactive first-run setup for Quick Meaning Finder")
+    parser = argparse.ArgumentParser(description="Interactive first-run setup for TxtSense")
     parser.add_argument(
         "--no-launch",
         action="store_true",
