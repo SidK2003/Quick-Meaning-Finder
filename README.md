@@ -14,8 +14,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/SidK2003/Quick-Meaning-Finder/releases/latest/download/installTxtSense.exe">Download for Windows</a></strong>
-  &nbsp; · &nbsp; <a href="https://sidk2003.github.io/Quick-Meaning-Finder/">Website</a>
+  <strong><a href="https://github.com/SidK2003/TxtSense/releases/latest/download/installTxtSense.exe">Download for Windows</a></strong>
+  &nbsp; · &nbsp; <a href="https://sidk2003.github.io/TxtSense/">Website</a>
   &nbsp; · &nbsp; <a href="#updating-txtsense">Upgrade from QMF</a>
   &nbsp; · &nbsp; <a href="CHANGELOG.md">Release notes</a>
 </p>
@@ -25,11 +25,11 @@
 </p>
 
 <p align="center">
-  <a href="https://sidk2003.github.io/Quick-Meaning-Finder/media/txtsense.mp4">
+  <a href="https://sidk2003.github.io/TxtSense/media/txtsense.mp4">
     <img src="docs/media/explain.webp" width="100%" alt="Watch the TxtSense demo. A PDF reader highlights “The proposal is contingent upon approval” and sees “The plan will only happen if it gets approved.”">
   </a>
   <br>
-  <a href="https://sidk2003.github.io/Quick-Meaning-Finder/media/txtsense.mp4">▶ Watch the 48-second demo</a>
+  <a href="https://sidk2003.github.io/TxtSense/media/txtsense.mp4">▶ Watch the 48-second demo</a>
 </p>
 
 ## Try it on a selection
@@ -92,8 +92,8 @@ To reinstall, select the previous installation folder itself in **Browse**. Conf
 Requires 64-bit Windows 10 or 11 and Python 3.10 or newer with Tkinter. Setup needs internet access to download dependencies, the dictionary, the server, and the model. Setup stores them in the project folder. The app prefers a compatible dedicated GPU and can also run on the CPU.
 
 ```powershell
-git clone https://github.com/SidK2003/Quick-Meaning-Finder.git
-cd Quick-Meaning-Finder
+git clone https://github.com/SidK2003/TxtSense.git
+cd TxtSense
 .\start.bat
 ```
 

@@ -15,7 +15,7 @@ from . import __version__
 from .config import AppConfig, update_user_config
 from .install_location import UNINSTALLER_NAME, installed_executable
 
-REPOSITORY = "SidK2003/Quick-Meaning-Finder"
+REPOSITORY = "SidK2003/TxtSense"
 TITLE = f"{APP_NAME} Update"
 
 

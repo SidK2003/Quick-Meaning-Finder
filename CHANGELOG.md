@@ -58,7 +58,7 @@ Highlight text and choose **Ask** to ask a specific question, translate a messag
 
 ### Install or update on Windows 10 or 11 (x64)
 
-Download [installQMF.exe](https://github.com/SidK2003/Quick-Meaning-Finder/releases/download/v1.7.0/installQMF.exe) and run it. Save open cards before updating. QMF restarts in place and keeps your models, saved terms and preferences. If you already installed the 1.7.0 test build, you have the same features and can skip this update.
+Download [installQMF.exe](https://github.com/SidK2003/TxtSense/releases/download/v1.7.0/installQMF.exe) and run it. Save open cards before updating. QMF restarts in place and keeps your models, saved terms and preferences. If you already installed the 1.7.0 test build, you have the same features and can skip this update.
 
 ## v1.6.5
 
@@ -99,7 +99,7 @@ This Windows x64 beta adds GPU support for compatible AMD and Intel devices. Loc
 
 ### Installing offline
 
-Download [installQMF.exe](https://github.com/SidK2003/Quick-Meaning-Finder/releases/download/v1.5.0/installQMF.exe) and transfer it to the offline PC. Choose **Continue without AI** or **Use an existing GGUF model**. If the GPU option appears, clear it to use the bundled CPU engine. You can enable GPU support from the tray once you're online.
+Download [installQMF.exe](https://github.com/SidK2003/TxtSense/releases/download/v1.5.0/installQMF.exe) and transfer it to the offline PC. Choose **Continue without AI** or **Use an existing GGUF model**. If the GPU option appears, clear it to use the bundled CPU engine. You can enable GPU support from the tray once you're online.
 
 ### Upgrading from v1.4.1
 
