@@ -8,15 +8,34 @@ import tkinter as tk
 from tkinter import messagebox
 from typing import Callable
 
+from PIL import Image, ImageDraw, ImageTk
+
+from .windows_theme import darken_window_frame, high_contrast_enabled
 from .app_icon import set_window_icon
 from .saved_terms import SavedTerm, SavedTermsStore, SavedTermsView
 from .ui_style import (
-    BG_BUTTON, BG_BUTTON_HOVER, BG_CARD, BG_HEADER, BORDER_COLOR,
-    TEXT_MUTED, TEXT_PRIMARY, add_vertical_scrollbar,
+    ACTION_FONT, BG_BUTTON, BG_BUTTON_HOVER, BG_CARD, BG_HEADER, BODY_FONT,
+    BRASS, FIELD_EDGE, FOCUS_RING, HINT_FONT, QUESTION_FONT, SEMIBOLD, TITLE_FONT,
+    SAVED_CARD_BORDER, TEXT_MUTED, TEXT_PRIMARY, add_vertical_scrollbar,
 )
 
 
 PAGE_SIZE = 40
+
+
+def _preview(text: str, width: int) -> str:
+    compact = " ".join(text.split())
+    if len(compact) <= width:
+        return compact
+    return shorten(compact, width=width, placeholder="…")[:-1].rstrip(". …") + "…"
+
+
+def _dropdown_arrow(window: tk.Toplevel) -> ImageTk.PhotoImage:
+    # Leave space between the text and the arrow, even at high DPI.
+    image = Image.new("RGBA", (80, 48))
+    ImageDraw.Draw(image).polygon([(36, 14), (76, 14), (56, 36)], fill=TEXT_MUTED)
+    size = window.winfo_pixels("9p")
+    return ImageTk.PhotoImage(image.resize((round(size * 5 / 3), size), Image.Resampling.LANCZOS), master=window)
 
 
 def _date_label(day: date, today: date) -> str:
@@ -30,9 +49,9 @@ def _date_label(day: date, today: date) -> str:
 def _button(parent: tk.Misc, text: str, command: Callable[[], None], **style) -> tk.Button:
     return tk.Button(
         parent, text=text, command=command, fg=TEXT_PRIMARY, activeforeground=TEXT_PRIMARY,
-        activebackground=BG_BUTTON_HOVER, bd=0, highlightcolor=TEXT_MUTED, highlightthickness=1,
+        activebackground=BG_BUTTON_HOVER, bd=0, highlightcolor=FOCUS_RING, highlightthickness=1,
         highlightbackground=BG_HEADER, cursor="hand2",
-        **{"bg": BG_BUTTON, "padx": 8, "pady": 4, **style},
+        **{"bg": BG_BUTTON, "font": ACTION_FONT, "padx": 8, "pady": 4, **style},
     )
 
 
@@ -50,7 +69,11 @@ class SavedTermsWindow:
         window.withdraw()
         set_window_icon(window)
         window.title("Saved Terms | Quick Meaning Finder")
-        window.minsize(460, 320)
+        def style_title_bar(event: tk.Event) -> None:
+            if event.widget is window and not high_contrast_enabled():
+                darken_window_frame(int(window.wm_frame(), 0))
+
+        window.bind("<Map>", style_title_bar)
         width = min(max(460, prefs.width), window.winfo_screenwidth())
         height = min(max(320, prefs.height), window.winfo_screenheight() - 60)
         window.geometry(f"{width}x{height}")
@@ -60,8 +83,8 @@ class SavedTermsWindow:
         header = tk.Frame(window, bg=BG_HEADER, padx=20, pady=14)
         header.pack(fill="x")
         tk.Label(header, text="Saved Terms", bg=BG_HEADER, fg=TEXT_PRIMARY,
-                 font=("Segoe UI", 17, "bold")).pack(side="left")
-        self._count = tk.Label(header, bg=BG_HEADER, fg=TEXT_MUTED, font=("Segoe UI", 10))
+                 font=(SEMIBOLD, 18)).pack(side="left")
+        self._count = tk.Label(header, bg=BG_HEADER, fg=TEXT_MUTED, font=BODY_FONT)
         self._count.pack(side="right")
 
         toolbar = tk.Frame(window, bg=BG_CARD, padx=20, pady=12)
@@ -72,28 +95,38 @@ class SavedTermsWindow:
         self._density = tk.StringVar(window, prefs.density if prefs.density == "Full meanings" else "Compact")
         for column, label in enumerate(("Search saved terms", "Sort", "View")):
             tk.Label(toolbar, text=label, bg=BG_CARD, fg=TEXT_MUTED,
-                     font=("Segoe UI", 9)).grid(row=0, column=column, sticky="w", pady=(0, 4))
+                     font=HINT_FONT).grid(row=0, column=column, sticky="w", padx=(8 if column else 0, 0), pady=(0, 4))
         self._search = tk.Entry(
-            toolbar, textvariable=self._query, bg=BG_BUTTON, fg=TEXT_PRIMARY, insertbackground=TEXT_PRIMARY,
-            relief="flat", font=("Segoe UI", 10), highlightthickness=1,
-            highlightbackground=BORDER_COLOR, highlightcolor=TEXT_MUTED,
+            toolbar, textvariable=self._query, bg=BG_BUTTON, fg=TEXT_PRIMARY, insertbackground=BRASS,
+            relief="flat", font=BODY_FONT, highlightthickness=1, width=1,
+            highlightbackground=FIELD_EDGE, highlightcolor=FOCUS_RING,
         )
         self._search.grid(row=1, column=0, sticky="ew", ipady=5)
-        for column, variable, options, width in (
-            (1, self._sort, ("By date", "A to Z"), 8),
-            (2, self._density, ("Compact", "Full meanings"), 14),
+        self._arrow = _dropdown_arrow(window)
+        for column, variable, options in (
+            (1, self._sort, ("By date", "A to Z")),
+            (2, self._density, ("Compact", "Full meanings")),
         ):
             selector = tk.OptionMenu(toolbar, variable, *options)
             selector.configure(
                 bg=BG_BUTTON, fg=TEXT_PRIMARY, activebackground=BG_BUTTON_HOVER, activeforeground=TEXT_PRIMARY,
-                bd=0, width=width, font=("Segoe UI", 9), takefocus=True,
-                highlightthickness=1, highlightbackground=BORDER_COLOR, highlightcolor=TEXT_MUTED,
+                bd=0, relief="flat", anchor="w", font=HINT_FONT, takefocus=True,
+                indicatoron=False, image=self._arrow, compound="right", padx=8,
+                highlightthickness=1, highlightbackground=FIELD_EDGE, highlightcolor=FOCUS_RING,
             )
             selector["menu"].configure(
                 bg=BG_BUTTON, fg=TEXT_PRIMARY, activebackground=BG_BUTTON_HOVER, activeforeground=TEXT_PRIMARY,
-                font=("Segoe UI", 9),
+                font=HINT_FONT,
             )
-            selector.grid(row=1, column=column, sticky="ew", padx=(8, 0))
+            # With an image, Tk measures width in pixels. Reserve the longest option.
+            selector.configure(width=max(window.tk.call("font", "measure", HINT_FONT, value)
+                                         for value in options) + self._arrow.width())
+            selector.grid(row=1, column=column, sticky="nsew", padx=(8, 0))
+
+        # The search column expands to fill spare space. At high DPI its label
+        # and the two selectors must still fit at the narrowest window size.
+        toolbar.update_idletasks()
+        window.minsize(max(460, toolbar.winfo_reqwidth()), 320)
 
         body = tk.Frame(window, bg=BG_CARD)
         body.pack(fill="both", expand=True, padx=(20, 10), pady=(0, 12))
@@ -156,7 +189,7 @@ class SavedTermsWindow:
         if not items:
             empty = "No matching terms." if query else "Use Save in an explanation popup to add your first term."
             tk.Label(self._list, text=self._load_error or empty, bg=BG_CARD, fg=TEXT_MUTED,
-                     font=("Segoe UI", 10)).pack(anchor="w", pady=16)
+                     font=BODY_FONT).pack(anchor="w", pady=16)
             return
 
         days = Counter(datetime.fromtimestamp(entry.saved_at).date() for entry in items) if by_date else {}
@@ -168,28 +201,29 @@ class SavedTermsWindow:
                 if day != previous_day:
                     heading = f"{_date_label(day, today)}  ·  {days[day]} saved"
                     tk.Label(self._list, text=heading, bg=BG_CARD, fg=TEXT_MUTED,
-                             font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(12, 6))
+                             font=QUESTION_FONT).pack(anchor="w", pady=(12, 6))
                     previous_day = day
             self._add_entry(entry)
         if len(items) > self._page_size:
             _button(self._list, "Show more", self._show_more).pack(anchor="w", pady=8)
 
     def _add_entry(self, entry: SavedTerm) -> None:
-        row = tk.Frame(self._list, bg=BG_HEADER, pady=6, padx=9)
+        row = tk.Frame(self._list, bg=BG_HEADER, pady=6, padx=9, highlightthickness=1,
+                       highlightbackground=SAVED_CARD_BORDER, highlightcolor=SAVED_CARD_BORDER)
         row.pack(fill="x", pady=(0, 5))
-        preview = shorten(entry.meaning, width=140, placeholder="…")
-        short_title = shorten(entry.text, width=84, placeholder="…")
+        preview = _preview(entry.meaning, 140)
+        short_title = _preview(entry.text, 84)
         actions = tk.Frame(row, bg=BG_HEADER)
         title = _button(
             row, short_title, lambda: self._toggle_entry(entry, title, meaning, actions, short_title, preview),
-            bg=BG_HEADER, anchor="w", justify="left", font=("Segoe UI", 11, "bold"), padx=2,
+            bg=BG_HEADER, anchor="w", justify="left", font=TITLE_FONT, padx=2,
         )
         title.pack(fill="x")
         meaning = tk.Label(row, bg=BG_HEADER, fg=TEXT_PRIMARY, anchor="w", justify="left",
-                           font=("Segoe UI", 10), padx=3, pady=3)
+                           font=BODY_FONT, padx=3, pady=3)
         meaning.pack(fill="x")
         source = tk.Label(actions, text=entry.source or "Source unknown", bg=BG_HEADER, fg=TEXT_MUTED,
-                          anchor="w", justify="left", font=("Segoe UI", 9), padx=3)
+                          anchor="w", justify="left", font=HINT_FONT, padx=3)
         source.pack(fill="x")
         buttons = tk.Frame(actions, bg=BG_HEADER)
         buttons.pack(fill="x", pady=(4, 0))
@@ -200,6 +234,14 @@ class SavedTermsWindow:
         for widget in (title, meaning, source):
             widget.configure(wraplength=max(220, self._canvas.winfo_width() - 28))
         self._show_entry(entry, title, meaning, actions, short_title, preview)
+        def shade(color: str) -> None:
+            for widget in (row, title, meaning, actions, buttons, source):
+                widget.configure(bg=color)
+            title.configure(highlightbackground=color)
+
+        row.bind("<Enter>", lambda _: shade(BG_BUTTON_HOVER))
+        row.bind("<Leave>", lambda _: shade(BG_HEADER))
+        meaning.configure(cursor="hand2")
         meaning.bind("<Button-1>", lambda _event: title.invoke())
         title.bind("<Return>", lambda _event: title.invoke())
 

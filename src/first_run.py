@@ -29,7 +29,7 @@ from .gpu_check import GPU, detect_gpus, preferred_gpu
 from .install_location import (
     EXECUTABLE_NAME, UNINSTALLER_NAME, create_desktop_shortcut, install_executable, remember_install_folder,
 )
-from .ui_style import BG_CARD, style_dark_setup
+from .ui_style import BG_CARD, BODY_FONT, SEMIBOLD, style_dark_setup
 from .windows_theme import darken_window_frame, high_contrast_enabled
 
 
@@ -104,8 +104,8 @@ def run_first_setup(
                     darken_window_frame(hwnd)
 
         window.bind("<Map>", style_title_bar)
-    style.configure(".", font=("Segoe UI", 10))
-    style.configure("SetupTitle.TLabel", font=("Segoe UI", 18, "bold"))
+    style.configure(".", font=BODY_FONT)
+    style.configure("SetupTitle.TLabel", font=(SEMIBOLD, 19))
     text_wrap = window.winfo_pixels("5i")
 
     content = ttk.Frame(window, padding=(24, 16))

@@ -5,7 +5,10 @@ from tkinter import messagebox
 from typing import Callable
 
 from .languages import LANGUAGES
-from .ui_style import BG_BUTTON, BG_CARD, BG_PIN_ACTIVE, TEXT_MUTED, TEXT_PRIMARY, add_vertical_scrollbar
+from .ui_style import (
+    ACTION_FONT, BG_BUTTON, BG_BUTTON_HOVER, BG_CARD, BG_SELECTION, BRASS, FIELD_EDGE, FOCUS_RING, FONT_FAMILY,
+    HINT_FONT, SEMIBOLD, TEXT_MUTED, TEXT_PRIMARY, add_vertical_scrollbar,
+)
 
 
 def choose_language(root: tk.Tk, current: str, save: Callable[[str], None]) -> None:
@@ -19,21 +22,22 @@ def choose_language(root: tk.Tk, current: str, save: Callable[[str], None]) -> N
     win.attributes("-topmost", True)
     win.minsize(365, 390)
     style = dict(bg=BG_CARD, fg=TEXT_PRIMARY)
-    tk.Label(win, text="Explain in", font=("Segoe UI", 14, "bold"), **style).pack(anchor="w")
-    tk.Label(win, text="Search by English or native name", **style).pack(anchor="w", pady=(6, 4))
+    tk.Label(win, text="Explain in", font=(SEMIBOLD, 15), **style).pack(anchor="w")
+    tk.Label(win, text="Search by English or native name", font=HINT_FONT, **style).pack(anchor="w", pady=(6, 4))
     query = tk.StringVar(win)
     search = tk.Entry(win, name="search", textvariable=query, bg=BG_BUTTON, fg=TEXT_PRIMARY,
-                      insertbackground=TEXT_PRIMARY, font=("Segoe UI", 11), relief="flat")
+                      highlightthickness=1, highlightbackground=FIELD_EDGE, highlightcolor=FOCUS_RING,
+                      insertbackground=BRASS, font=(FONT_FAMILY, 12), relief="flat")
     search.pack(fill="x", ipady=5)
     frame = tk.Frame(win, bg=BG_CARD)
     frame.pack(fill="both", expand=True, pady=10)
-    choices = tk.Listbox(frame, font=("Segoe UI", 11), height=12, exportselection=False,
-                         selectbackground=BG_PIN_ACTIVE, selectforeground=TEXT_PRIMARY,
+    choices = tk.Listbox(frame, font=(FONT_FAMILY, 12), height=12, exportselection=False,
+                         selectbackground=BG_SELECTION, selectforeground=TEXT_PRIMARY,
                          relief="flat", highlightthickness=0, **style)
     choices.pack(fill="both", expand=True)
     add_vertical_scrollbar(frame, choices)
     tk.Label(win, text="Other languages require local AI. Quality varies by model.",
-             bg=BG_CARD, fg=TEXT_MUTED, wraplength=340, justify="left").pack(anchor="w")
+             bg=BG_CARD, fg=TEXT_MUTED, font=HINT_FONT, wraplength=340, justify="left").pack(anchor="w")
     codes = []
 
     def select(index):
@@ -72,10 +76,11 @@ def choose_language(root: tk.Tk, current: str, save: Callable[[str], None]) -> N
 
     actions = tk.Frame(win, bg=BG_CARD)
     actions.pack(fill="x", pady=(12, 0))
-    apply = tk.Button(actions, text="Save", command=confirm, bg=BG_PIN_ACTIVE, fg="white", width=10)
+    button_style = dict(fg=TEXT_PRIMARY, font=ACTION_FONT, width=10, activebackground=BG_BUTTON_HOVER,
+                        activeforeground=TEXT_PRIMARY, highlightcolor=FOCUS_RING, highlightbackground=BG_CARD)
+    apply = tk.Button(actions, text="Save", command=confirm, bg=BG_SELECTION, **button_style)
     apply.pack(side="right")
-    tk.Button(actions, text="Cancel", command=win.destroy, bg=BG_BUTTON,
-              fg=TEXT_PRIMARY, width=10).pack(side="right", padx=8)
+    tk.Button(actions, text="Cancel", command=win.destroy, bg=BG_BUTTON, **button_style).pack(side="right", padx=8)
     query.trace_add("write", refresh)
     for widget in (search, choices):
         widget.bind("<Up>", move)

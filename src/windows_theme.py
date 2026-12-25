@@ -5,6 +5,15 @@ from ctypes import wintypes
 import sys
 
 
+def client_animations_enabled() -> bool:
+    """Follow Windows' Animation effects setting. Stay still if unavailable."""
+    enabled = wintypes.BOOL()
+    # SPI_GETCLIENTAREAANIMATION
+    return bool(ctypes.windll.user32.SystemParametersInfoW(
+        0x1042, 0, ctypes.byref(enabled), 0
+    ) and enabled.value)
+
+
 class _HighContrast(ctypes.Structure):
     _fields_ = [
         ("cbSize", wintypes.UINT),

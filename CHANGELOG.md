@@ -1,5 +1,39 @@
 # Changelog
 
+## v1.7.2 (unreleased)
+
+**Popup actions**
+
+Copy Answer, Copy Selected Text, Save, Retry with AI and Follow Up now share one row of icons. A sliders icon appears in the same row when you need to set up AI or locate a model. Hover over an icon for one second to see its name in a rounded tooltip.
+
+**Popup animations**
+
+- Cards fade in with a slight upward movement and fade out when dismissed. Fast dictionary results can settle to their final height before the card appears.
+- Action icons light up gently on hover. In Explain, clicking **Follow Up** reveals the input and Send button together. In Ask, the input is ready immediately.
+- Newly sent questions briefly appear in gold in both Ask and Explain. Turning off Windows animation effects disables these transitions.
+
+**Popup source labels**
+
+Completed answers now show Dictionary, Local AI, Cached AI, and AI follow-up in soft gold. Loading and temporary messages stay gray.
+
+**English translations in Explain**
+
+With English selected and local AI set up, highlight a word, phrase or short sentence in another language and choose **Explain** to get an English translation. For example, “¿Dónde está la estación?” becomes “Where is the station?” If the English dictionary matches the selection first, choose **Retry with AI**.
+
+English highlights still get plain-language explanations. Passage summaries, Ask, follow-ups and other language settings are unchanged. This update uses the existing local AI model and requires no extra download.
+
+## v1.7.1 (UI preview included in v1.7.2)
+
+**Dark theme and readability improvements**
+
+Setup, the language picker, popup cards and Saved Terms now share a refreshed dark theme with updated fonts, spacing and clearer keyboard focus indicators.
+
+### Additional fixes in the v1.7.1 UI preview
+
+- Fixed a Windows issue where typing after opening **Ask** could send keystrokes to the previous app.
+- Shortened long card titles and adjusted the two-line selection preview in **Ask** to keep it from wrapping onto a third line.
+- Improved spacing in **Saved Terms** so the search field and dropdowns fit at higher Windows display scaling.
+
 ## v1.7.0
 
 **Quick Ask**

@@ -48,6 +48,189 @@ def check_stream_viewport(card):
         box.configure(yscrollcommand=scrollbar)
 
 
+def check_popup_motion(manager):
+    """Run real Tk timers on the isolated desktop with a controlled frame clock."""
+    from src import popup_ui as ui
+    from types import SimpleNamespace
+    import tkinter as tk
+
+    root = manager.root
+
+    def advance(ms):
+        clock.return_value += ms / 1000
+        done = tk.BooleanVar(root)
+        root.after(32, done.set, True)
+        root.wait_variable(done)
+        root.update()
+
+    def open_card(i, ask=False):
+        manager.post_open_card(i, "short", 100, 100, "Loading", ask=ask)
+        manager._poll_queue()
+        root.update()
+        return manager._active
+
+    with (patch.object(ui, "client_animations_enabled", return_value=True) as system,
+          patch.object(ui, "POPUP_ANIMATIONS", True),
+          patch.object(ui, "monotonic", return_value=0.0) as clock):
+        card = open_card(51, ask=True)
+        win = card._popup
+        y = win.winfo_y()
+        assert 0 < win.attributes("-alpha") < 1
+        assert root.focus_get() == card._follow_up_entry
+        card._follow_up_entry.event_generate("<KeyPress-a>")
+        assert card._follow_up_entry.get() == "a"
+        advance(60)
+        assert 0.15 < win.attributes("-alpha") < 1
+        advance(90)
+        assert win.attributes("-alpha") == 1 and win.winfo_y() == y - card._rise
+        assert root.focus_get() == card._follow_up_entry
+        hwnd = card._popup_hwnd
+        card.close_popup()
+        assert manager._active is None and manager._fading is win
+        advance(45)
+        assert 0 < win.attributes("-alpha") < 0.8 and win.attributes("-disabled")
+        assert ui._user32.GetWindowLongPtrW(hwnd, ui.GWL_EXSTYLE) & ui.WS_EX_TRANSPARENT
+        advance(60)
+        assert not win.winfo_exists() and manager._fading is None
+
+        # Dictionary hits often arrive in the same queue batch as the open.
+        definition = "A definition with several wrapped lines. " * 10
+        manager.post_open_card(58, "word", 100, 100, "Looking up...")
+        manager.post_lookup_result(58, definition, "Dictionary")
+        manager._poll_queue()
+        root.update()
+        card = manager._active
+        win = card._popup
+        height = win.winfo_height()
+        assert height > win.winfo_reqheight()
+        assert win.attributes("-alpha") == 0
+        assert card._text_box.get("1.0", "end-1c") == definition
+        advance(25)
+        assert 0 < win.attributes("-alpha") < 0.15
+        advance(120)
+        assert win.attributes("-alpha") == 1 and win.winfo_height() == height
+
+        with patch.object(manager, "_on_follow_up", return_value=59):
+            for ask in (False, True):
+                if ask:
+                    card = open_card(60, ask=True)
+                    assert card._reveal.job is None
+                    card._follow_up_entry.insert(0, "First question")
+                    card._follow_up_entry.event_generate("<Return>")
+                    manager.post_begin_stream(59)
+                    manager.post_token(59, "First answer")
+                    manager.post_done(59)
+                    manager._poll_queue()
+                else:
+                    card._follow_up_btn.invoke()
+                    root.update()
+                    entry = card._follow_up_entry
+                    assert card._reveal.job is not None and root.focus_get() == entry
+                    entry.event_generate("<KeyPress-a>")
+                    assert entry.get() == "a"
+                    entry.delete(0, "end")
+                    geometry = win.geometry()
+                    y = card._follow_up_frame.winfo_y()
+                    advance(60)
+                    assert entry["highlightcolor"] not in (ui.BG_CARD, ui.FOCUS_RING)
+                    advance(100)
+                    assert win.geometry() == geometry and card._follow_up_frame.winfo_y() < y
+                    assert entry["highlightcolor"] == ui.FOCUS_RING
+                    assert card._reveal.job is None
+                    entry.event_generate("<Escape>")
+                    card._follow_up_btn.invoke()
+                    entry.event_generate("<Escape>")
+                    assert card._reveal.job is None and not card._editing_follow_up
+                    card._follow_up_btn.invoke()
+                box = card._text_box
+                card._follow_up_entry.insert(0, "Example?")
+                card._ask_btn.invoke()
+                assert card._reveal.job is None
+                assert box.tag_cget("sent", "foreground") == ui.BRASS
+                manager.post_begin_stream(59)
+                manager.post_token(59, "A reply")
+                manager.post_done(59)
+                manager._poll_queue()
+                advance(150)
+                assert box.get(*box.tag_ranges("sent")).strip() == "Example?"
+                assert box.tag_cget("sent", "foreground") not in (ui.BRASS, ui.TEXT_PRIMARY)
+                assert root.focus_get() == card._follow_up_entry
+                text = box.get("1.0", "end-1c")
+                advance(180)
+                assert not box.tag_ranges("sent") and box.get("1.0", "end-1c") == text
+                assert text.endswith("Example?\nA reply")
+
+        card = open_card(52)
+        manager.post_begin_stream(52)
+        manager.post_token(52, "A long definition. " * 50)
+        manager.post_done(52)
+        manager._poll_queue()
+        root.update()
+        height = card._popup.winfo_height()
+        button = card._copy_btn
+        button.event_generate("<Enter>")
+        advance(40)
+        assert button["image"] not in (str(button.icon), str(button.hover_icon))
+        button.event_generate("<Leave>")
+        advance(90)
+        assert button["image"] == str(button.icon)
+        button.event_generate("<Enter>")
+        advance(90)
+        assert button["image"] == str(button.hover_icon)
+        assert card._popup.winfo_height() == height
+        card.close_popup()
+        replacement = open_card(53)
+        assert manager._fading is None
+        replacement._start_drag(SimpleNamespace(x_root=120, y_root=130))
+        replacement._drag_popup(SimpleNamespace(x_root=140, y_root=150))
+        root.update()
+        dragged = replacement._popup.geometry()
+        advance(150)
+        assert replacement._popup.geometry() == dragged
+        replacement.close_popup()
+
+        resizing = open_card(55)
+        resizing._start_resize(SimpleNamespace(x_root=400, y_root=300))
+        resizing._resize_popup(SimpleNamespace(x_root=460, y_root=360), 1, 1)
+        resizing._end_resize(None)
+        root.update()
+        resized = resizing._popup.geometry()
+        advance(150)
+        assert resizing._popup.geometry() == resized
+
+        early = open_card(56)
+        win = early._popup
+        assert early._transition.job is not None
+        early.close_popup()
+        assert manager._fading is win
+        pinned = open_card(57)
+        assert not win.winfo_exists()
+        pinned._toggle_pin()
+        assert pinned._popup.attributes("-alpha") == 1
+        assert pinned._transition.job is None
+        pinned.close_popup()
+        advance(150)
+
+        for preference, toggle in ((False, True), (True, False)):
+            system.return_value = preference
+            with patch.object(ui, "POPUP_ANIMATIONS", toggle):
+                card = open_card(62)
+                manager.post_lookup_result(62, "Definition", "Dictionary")
+                manager._poll_queue()
+                card._follow_up_btn.invoke()
+                assert card._editing_follow_up and card._reveal.job is None
+                card = open_card(54, ask=True)
+                win = card._popup
+                assert win.attributes("-alpha") == 1 and card._transition.job is None
+                with patch.object(manager, "_on_follow_up", return_value=61):
+                    card._follow_up_entry.insert(0, "No animation")
+                    card._ask_btn.invoke()
+                    assert not card._text_box.tag_ranges("sent")
+                    assert card._send_transition.job is None
+                card.close_popup()
+                assert not win.winfo_exists()
+
+
 def exercise_cards():
     # Tk needs a desktop on the interactive station to deliver key events.
     # Keep these windows off the user's desktop. No clipboard operations here.
@@ -65,6 +248,7 @@ def exercise_cards():
     require(bind(user32, "SetThreadDesktop", wintypes.BOOL, wintypes.HANDLE)(desktop))
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from src.popup_ui import MeaningPopupManager
+    from src.ui_style import BRASS, TEXT_MUTED
     from src.language_ui import choose_language
 
     cancelled = []
@@ -73,6 +257,8 @@ def exercise_cards():
                                   on_retry_request=lambda *args: 10)
     root = manager.root
     try:
+        check_popup_motion(manager)
+        cancelled.clear()
         for i in range(1, 5):
             manager.post_open_card(i, f"term {i}", 100, 100, "Loading", language="es")
             manager.post_begin_stream(i)
@@ -99,18 +285,27 @@ def exercise_cards():
         assert first._text_box.get("1.0", "end-1c") == first._answer_on_card(), ascii((first._text_box.get("1.0", "end-1c"), first._answer_on_card()))
         assert first._text_box.tag_ranges("bold") and first._text_box.tag_ranges("italic")
         assert third._text_box.get("1.0", "end-1c") == "cached"
+        assert first._status_label.cget("fg") == third._status_label.cget("fg") == BRASS
+        manager.post_status(3, "Waiting for AI...")
+        manager._poll_queue()
+        assert third._status_label.cget("fg") == TEXT_MUTED
+        manager.post_lookup_result(3, "definition", "Dictionary")
+        manager._poll_queue()
+        assert third._status_label.cget("fg") == BRASS
         assert cancelled == [2]
         first._toggle_follow_up()
         first._follow_up_entry.insert(0, "Why?")
         first._submit_follow_up()
+        assert first._status_label.cget("fg") == TEXT_MUTED
         assert follow[0][-2:] == ("es", "")
         manager.post_token(9, "cut off")
         manager.post_begin_stream(9)
         manager.post_token(9, "**complete**")
         manager.post_done(9)
         manager._poll_queue()
-        assert first._answer_on_card().endswith("Why?\ncomplete")
-        assert first._text_box.get("1.0", "end-1c") == first._answer_on_card(), ascii((first._text_box.get("1.0", "end-1c"), first._answer_on_card()))
+        assert first._answer_on_card().endswith("Follow-up: Why?\ncomplete")
+        assert first._status_label.cget("fg") == BRASS
+        assert first._text_box.get("1.0", "end-1c") == "Topic\n• main point\n\nWhy?\ncomplete"
         first._handle_retry_click()
         manager.post_token(10, "fresh")
         manager.post_done(10)
@@ -129,13 +324,66 @@ def exercise_cards():
         assert manager._float_ask.winfo_ismapped()
         manager._float_ask.event_generate("<Button-1>")
         manager._on_float_click.assert_called_once_with(selection, 80, 90, True)
+        # A private desktop has no system foreground window. Simulate Windows
+        # granting activation only when Ask requests it, independently of Tk focus.
+        with patch("src.popup_ui._user32.GetForegroundWindow", return_value=0) as foreground:
+            def activate(hwnd):
+                foreground.return_value = hwnd
+                return True
+
+            with patch("src.popup_ui._user32.SetForegroundWindow", side_effect=activate):
+                manager.post_open_card(17, "short", 80, 90, "", ask=True)
+                manager._poll_queue()
+                root.update()
+            draft = manager._active
+            assert foreground() == draft._popup_hwnd
+            assert not manager.post_dismiss_on_key()
+            draft._popup.event_generate("<KeyPress-a>")
+            manager._poll_queue()
+            root.update()
+            assert draft._follow_up_entry.get() == "a"
+            assert manager.post_dismiss_on_input(draft._popup_hwnd)
+            manager._poll_queue()
+            assert manager._active is draft
+            assert manager.post_dismiss_on_input(None)
+            manager._poll_queue()
+            assert manager._active is None
         manager._ai_action = lambda: "Set up AI"
         manager._show_float_button(selection, 80, 90)
         root.update()
         assert not manager._float_ask.winfo_ismapped()
         manager._float_label.event_generate("<Button-1>")
         manager._on_float_click.assert_called_with(selection, 80, 90, False)
+        manager._on_setup_ai = Mock()
+        manager.post_open_card(18, "short", 100, 100, "Loading")
+        manager.post_lookup_result(18, "brief", "Dictionary")
+        manager._poll_queue()
+        root.update()
+        card = manager._active
+        setup = card._setup_btn
+        assert setup.winfo_ismapped() and setup.cget("image")
+        assert setup.winfo_rooty() == card._copy_btn.winfo_rooty()
+        assert not card._setup_hint.winfo_ismapped()
+        assert card._status_label.winfo_width() >= card._status_label.winfo_reqwidth()
+        with patch("src.popup_ui.TOOLTIP_DELAY_MS", 0):
+            for action in ("Set up AI", "Locate model"):
+                manager._ai_action = lambda: action
+                card._retry_btn.invoke()
+                root.update()
+                assert card._setup_hint.winfo_ismapped()
+                assert card._setup_hint.cget("text").startswith(action)
+                setup.event_generate("<Enter>")
+                root.update()
+                tip, = card._popup.place_slaves()
+                assert tip.cget("text") == action
+                setup.event_generate("<Leave>")
+        setup.invoke()
+        manager._on_setup_ai.assert_called_once_with()
         manager._ai_action = lambda: None
+        card._set_streaming(False)
+        root.update()
+        assert not setup.winfo_ismapped() and not card._setup_hint.winfo_ismapped()
+        card.close_popup()
         manager.post_open_card(14, "short", 100, 100, "Loading")
         manager._poll_queue()
         root.update()
@@ -173,6 +421,11 @@ def exercise_cards():
         root.update()
         assert ask._follow_up_entry.winfo_ismapped() and root.focus_get() == ask._follow_up_entry
         assert ask._follow_up_entry.get() == ""
+        with patch("src.popup_ui.TOOLTIP_DELAY_MS", 0):
+            ask._copy_btn.event_generate("<Enter>")
+            root.update()
+            assert not ask._popup.place_slaves()
+            ask._copy_btn.event_generate("<Leave>")
         ask._follow_up_entry.insert(0, "Where?")
         ask._follow_up_entry.event_generate("<Return>")
         assert len(follow) == 2
@@ -184,9 +437,36 @@ def exercise_cards():
         root.update()
         assert ask._actions_frame.winfo_ismapped()
         assert ask._text_box.get("1.0", "end-1c") == "Why?\nIce"
+        # Check immediate hover and tooltip behavior with motion disabled.
+        with patch("src.popup_ui.TOOLTIP_DELAY_MS", 0), patch("src.popup_ui.POPUP_ANIMATIONS", False):
+            for button in (ask._copy_btn, ask._copy_selection_btn, ask._save_btn, ask._retry_btn):
+                assert button.cget("image") and button.cget("compound") == "none"
+                original_icon = button.cget("image")
+                bounds = button.winfo_width(), button.winfo_height()
+                button.event_generate("<Enter>")
+                hover = button.cget("image")
+                assert hover != original_icon
+                assert root.tk.call(hover, "transparency", "get", 0, 0)
+                assert not root.tk.call(hover, "transparency", "get", button.hover_icon.width() // 2, 2)
+                assert not ask._popup.place_slaves()
+                root.update()
+                assert (button.winfo_width(), button.winfo_height()) == bounds
+                tip, = ask._popup.place_slaves()
+                assert tip.winfo_ismapped() and tip.cget("text") == button.cget("text")
+                assert tip.cget("image")
+                assert tip.winfo_x() + tip.winfo_width() <= ask._popup.winfo_width()
+                assert root.focus_get() == ask._follow_up_entry
+                button.event_generate("<Leave>")
+                assert button.cget("image") == original_icon
+                assert not ask._popup.place_slaves()
+            button.event_generate("<Enter>")
+            button.event_generate("<Leave>")
+            root.update()
+            assert not ask._popup.place_slaves()
         assert ask._answer_on_card() == "Ice"
         assert ask._follow_up_entry.winfo_ismapped() and root.focus_get() == ask._follow_up_entry
-        assert ask._follow_up_btn.cget("text") == "Close"
+        assert not ask._follow_up_btn.winfo_ismapped()
+        assert ask._copy_selection_btn.cget("text") == "Copy Selected Text"
         assert ask._follow_up_entry.get() == "Where?"
         assert ask._follow_up_frame.winfo_y() < ask._actions_frame.winfo_y()
         ask._ask_btn.invoke()
@@ -194,6 +474,7 @@ def exercise_cards():
         manager.post_token(9, "Outside")
         manager.post_done(9)
         manager._poll_queue()
+        assert ask._text_box.get("1.0", "end-1c") == "Why?\nIce\n\nWhere?\nOutside"
         ask._save_current_answer()
         manager._saved_terms.save.assert_called_once_with(
             original, "Question: Why?\n\nIce\n\nFollow-up: Where?\nOutside", source=None)
@@ -212,8 +493,24 @@ def exercise_cards():
         root.update()
         assert ask._follow_up_entry.winfo_ismapped() and root.focus_get() == ask._follow_up_entry
         assert ask._follow_up_entry.get() == ""
-        ask._follow_up_btn.invoke()
+        ask._follow_up_entry.event_generate("<Escape>")
+        root.update()
         assert not ask._editing_follow_up
+        assert ask._follow_up_btn.winfo_ismapped()
+        assert ask._follow_up_btn.winfo_rooty() == ask._copy_btn.winfo_rooty()
+        assert ask._follow_up_btn.cget("image") and ask._follow_up_btn.cget("compound") == "none"
+        with patch("src.popup_ui.TOOLTIP_DELAY_MS", 0):
+            ask._follow_up_btn.event_generate("<Enter>")
+            root.update()
+            tip, = ask._popup.place_slaves()
+            assert tip.cget("text") == "Follow Up"
+            ask._follow_up_btn.invoke()
+            root.update()
+            assert ask._reveal.job is None
+            assert not ask._popup.place_slaves()
+            assert root.focus_get() == ask._follow_up_entry
+        assert ask._copy_selection_btn.cget("fg") == ask._copy_btn.cget("fg")
+        assert ask._status_label.winfo_width() >= ask._status_label.winfo_reqwidth()
         ask.close_popup()
         chosen = []
         choose_language(root, "en", chosen.append)
@@ -250,6 +547,29 @@ def exercise_cards():
         search.event_generate("<Return>")
         assert chosen == ["es"]
         third.close_popup()
+
+        from src.saved_terms import SavedTerm, SavedTermsView
+        from src.saved_terms_ui import SavedTermsWindow
+        store = Mock()
+        store.load_view.return_value = SavedTermsView(width=460)
+        sentence = "Wisdom. " + "x" * 150
+        store.list.return_value = [SavedTerm(1, sentence, sentence, 1700000000)]
+        saved = SavedTermsWindow(root, store)
+        saved.show()
+        root.update()
+        title, meaning, _ = saved._wrap_widgets
+        assert title.cget("text") == meaning.cget("text") == "Wisdom…"
+        title.invoke()
+        assert title.cget("text") == meaning.cget("text") == sentence
+        toolbar = saved._search.master
+        for column in (1, 2):
+            selector = toolbar.grid_slaves(row=1, column=column)[0]
+            assert str(selector.cget("anchor")) == "w"
+            selector["menu"].invoke(1)
+        root.update()
+        assert (saved._sort.get(), saved._density.get()) == ("A to Z", "Full meanings")
+        assert saved._wrap_widgets[1].cget("text") == sentence
+        saved.close()
     finally:
         root.destroy()
 
@@ -320,6 +640,31 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(plain_text("## Title\n* **bold** *italic*\n- _more_"),
                          "Title\n• bold italic\n• more")
         self.assertEqual(plain_text("some_code_here and 2 * 3 **pending"), "some_code_here and 2 * 3 **pending")
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows focus")
+    def test_ask_activation_releases_input_even_if_retry_fails(self):
+        from unittest.mock import call
+        from src.popup_ui import _activate_ask_window
+
+        with patch("src.popup_ui._user32") as api:
+            api.GetForegroundWindow.return_value = 10
+            api.SetForegroundWindow.return_value = False
+            api.GetWindowThreadProcessId.side_effect = [1, 2]
+            api.AttachThreadInput.return_value = True
+            _activate_ask_window(20)
+            self.assertEqual(api.SetForegroundWindow.call_args_list, [call(20), call(20)])
+            self.assertEqual(api.AttachThreadInput.call_args_list, [call(1, 2, True), call(1, 2, False)])
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows focus")
+    def test_ask_activation_stops_when_foreground_changes(self):
+        from src.popup_ui import _activate_ask_window
+
+        with patch("src.popup_ui._user32") as api:
+            api.GetForegroundWindow.side_effect = [10, 30]
+            api.SetForegroundWindow.return_value = False
+            _activate_ask_window(20)
+            api.SetForegroundWindow.assert_called_once_with(20)
+            api.AttachThreadInput.assert_not_called()
 
     @unittest.skipUnless(sys.platform == "win32", "Windows cards")
     def test_independent_cards(self):

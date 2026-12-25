@@ -45,6 +45,7 @@ VSVersionInfo(
         --add-data "$DictionaryAssets;assets/wordnet" `
         --add-data "$Engines;assets" `
         --add-data "$IconArtwork;assets" `
+        --add-data "$PWD/assets/actions/*.png;assets/actions" `
         --hidden-import pystray._win32 `
         --specpath .cache/pyinstaller --workpath .cache/pyinstaller/build `
         --distpath $OutputDirectory scripts/windows_app.py
