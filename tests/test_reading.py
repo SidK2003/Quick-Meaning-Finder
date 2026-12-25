@@ -265,6 +265,29 @@ class ReadingTests(unittest.TestCase):
         self.assertIn("Spanish", explanation_parts("apple", "es")[0])
         self.assertNotIn("injected", explanation_parts("apple", "injected")[0])
 
+    def test_translation_only_changes_english_short_selection_system_prompts(self):
+        from src.languages import LANGUAGES
+        from src.llm_client import (
+            LONG_PASSAGE, LONG_PASSAGE_REQUEST, PASSAGE, SENTENCE, TERM, explanation_parts,
+        )
+
+        for text, template in (("bonjour", TERM), ("Où es-tu ?", SENTENCE),
+                               ("Un. Deux.", PASSAGE), ("a" * 1500, LONG_PASSAGE)):
+            for code, (name, _) in LANGUAGES.items():
+                with self.subTest(text=text[:12], language=code):
+                    system, before, after = explanation_parts(text, code)
+                    original = template.format(language=name)
+                    if code == "en" and template in (TERM, SENTENCE):
+                        self.assertTrue(system.startswith(original))
+                        self.assertIn("translate it into natural English", system)
+                    else:
+                        self.assertEqual(system, original)
+                    if template == LONG_PASSAGE:
+                        self.assertEqual(before, "Quoted text:\n")
+                        self.assertEqual(after, LONG_PASSAGE_REQUEST.format(language=name))
+                    else:
+                        self.assertEqual((before, after), (f"Explain this to me in plain {name}:\n", ""))
+
     def test_long_passage_boundary_and_cache(self):
         from src.llm_client import LONG_PASSAGE, LONG_PASSAGE_CHARS, PASSAGE, prompt_key, selection_instructions
         from hashlib import sha256
