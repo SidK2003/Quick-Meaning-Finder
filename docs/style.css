@@ -68,6 +68,7 @@ nav a:hover, summary:hover { color: var(--gold) }
   color: #bcbec2;
 }
 .actions { justify-content: center; gap: 14px; margin: 32px auto 0 }
+.availability { font-size: .9rem; margin-bottom: -24px }
 .button {
   display: inline-flex;
   justify-content: center;
@@ -105,14 +106,21 @@ nav a:hover, summary:hover { color: var(--gold) }
 .choices button:hover { color: white; background: #ffffff0a }
 .choices button[aria-pressed="true"] { background: #ffffff10; color: var(--text) }
 .choices img { width: 18px; opacity: .75 }
-.choices button[aria-pressed="true"] img, .columns img { opacity: 1; filter: invert(88%) }
+.choices button[aria-pressed="true"] img, .columns article > img { opacity: 1; filter: invert(88%) }
 .captions { min-height: 5em; max-width: 31em; margin: 0 auto; font-size: 1.075rem; text-wrap: pretty }
 .captions p { animation: appear .3s }
 
 .benefits, .faq, .closing { padding-block: clamp(72px, 8vw, 120px) }
 .benefits { text-align: center }
 .columns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6%; margin-top: 60px; text-align: left }
-.columns img { width: 29px }
+.columns article > img { width: 29px }
+.shortcuts { display: grid; gap: 6px; margin-bottom: 10px }
+.shortcuts p, .shortcuts kbd { display: flex; align-items: center; gap: 6px }
+.shortcuts p { gap: 12px; flex-wrap: wrap }
+.shortcuts kbd { color: var(--muted); font-size: .85rem }
+/* The original SVGs include padding around each key. */
+.shortcuts img { width: 56px; height: 56px; margin: -12px -9px; opacity: .85 }
+.shortcuts img[alt="Shift"] { width: 52px; height: 52px; margin: -10px -7px }
 h3 { margin: 18px 0 11px; font-weight: 550; font-size: 1.45rem; letter-spacing: -.025em }
 kbd { font: inherit; white-space: nowrap; color: #d6d7da }
 .faq { display: grid; grid-template-columns: 42% 1fr; border-block: 1px solid var(--edge) }

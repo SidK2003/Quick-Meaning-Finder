@@ -9,9 +9,9 @@
   <link rel="icon" href="media/icon.png?v=5">
   <link rel="preload" href="fonts/intertight.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/instrumentserif.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=7">
   <script src="samples.js?v=5" defer></script>
-  <script src="site.js?v=5" defer></script>
+  <script src="site.js?v=6" defer></script>
 </head>
 <body id="top" class="home">
   <header class="wrap">
@@ -41,6 +41,8 @@
           Watch demo <span>0:48</span>
         </a>
       </div>
+
+      <small class="availability">Free and open source · Windows 10 and 11</small>
 
       <div class="showcase" id="features" role="group" aria-label="TxtSense examples">
         <div class="coast" aria-hidden="true"><div class="beacon"></div></div>
@@ -97,12 +99,16 @@
     </section>
 
     <section class="benefits wrap" aria-labelledby="benefit-title">
-      <h2 id="benefit-title">Keep your <em>place.</em></h2>
+      <h2 id="benefit-title">Read on <em>your terms.</em></h2>
       <div class="columns">
         <article>
           <img src="icons/keyboard.svg" alt="">
           <h3>One shortcut away</h3>
-          <p>Press <kbd>Ctrl + Shift + Space</kbd> to explain or <kbd>Ctrl + Alt + Space</kbd> to ask. Use <kbd>Ctrl + Space</kbd> to switch between selection buttons and keyboard shortcuts only.</p>
+          <div class="shortcuts">
+            <p><kbd><img src="icons/keys/ctrl.svg" alt="Ctrl"> + <img src="icons/keys/shift.svg" alt="Shift"> + <img src="icons/keys/space.svg" alt="Space"></kbd> Explain</p>
+            <p><kbd><img src="icons/keys/ctrl.svg" alt="Ctrl"> + <img src="icons/keys/alt.svg" alt="Alt"> + <img src="icons/keys/space.svg" alt="Space"></kbd> Ask</p>
+          </div>
+          <p>Press <kbd>Ctrl + Space</kbd> to hide the floating buttons while you read. Press it again to bring them back.</p>
         </article>
         <article>
           <img src="icons/bookmark.svg" alt="">

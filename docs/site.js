@@ -151,7 +151,7 @@ function reply(text, source) {
 function explain() {
   if (!selected) return showCard(false);
   const dictionary = article.id !== "translate" && selected.question && !selected.words;
-  reply(selected.meaning, dictionary ? "Dictionary example" : "Local AI example");
+  reply(selected.meaning, dictionary ? "Dictionary" : "Local AI");
 }
 
 function ask() {
@@ -163,7 +163,7 @@ function ask() {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = question;
-    button.onclick = () => reply(answer, "Local AI example");
+    button.onclick = () => reply(answer, "Local AI");
     return button;
   }));
   focusCard(query);
@@ -172,7 +172,7 @@ function ask() {
 byId("prompt").onsubmit = event => {
   event.preventDefault();
   const match = sampleQuestions(selected, article.id).find(([q]) => normalizeSample(q) === normalizeSample(query.value));
-  if (match) reply(match[1], "Local AI example");
+  if (match) reply(match[1], "Local AI");
   else {
     byId("guidance").textContent = byId("expand").hidden
       ? "This demo has answers for the questions below."
