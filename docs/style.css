@@ -47,7 +47,7 @@ header, nav, footer, .source, .button, .actions, .choices, .choices button {
 }
 header, footer { justify-content: space-between; padding-block: 27px }
 .brand { font-size: 2rem; font-weight: 700; line-height: 1; letter-spacing: -.045em }
-.brand em, .closing em { margin-left: .045em }
+.brand em, .closing em { margin-left: .045em; color: var(--gold) }
 nav { gap: 36px; font-size: .94rem; font-weight: 500; color: #cdced0 }
 nav a:hover, summary:hover { color: var(--gold) }
 .source { gap: 9px; color: var(--text); border-left: 1px solid var(--edge); padding-left: 32px }
@@ -85,56 +85,27 @@ nav a:hover, summary:hover { color: var(--gold) }
 .watch:hover, dialog button:hover { background: #20252b; border-color: #ffffff60 }
 
 .showcase {
-  width: min(78%, max(620px, 94vh), 910px);
+  width: min(90%, 850px);
   margin: clamp(42px, 10vh - 32px, 82px) auto 0;
   position: relative;
   scroll-margin-top: 54px;
 }
-/* Anchor the book's horizon to the preview, independently of headline wrapping. */
-.showcase::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  left: 50%;
-  top: 0;
-  width: 100vw;
-  height: min(50vw, 870px);
-  transform: translate(-50%, -50%);
-  background: url("media/riverside.webp") center / 100% 100% no-repeat;
-  mask-image: linear-gradient(transparent, black 19%, black 83%, transparent);
-  pointer-events: none;
-}
-@media (min-width: 901px) and (prefers-reduced-motion: no-preference) {
-  @supports (animation-timeline: scroll()) {
-    .showcase::before {
-      animation: recede linear both;
-      animation-timeline: scroll(root);
-      animation-range: 0 70vh;
-    }
-    @keyframes recede {
-      to { translate: 0 6vh }
-    }
-  }
-}
 .preview {
   position: relative;
-  border: 1px solid #55575b;
+  border: 1px solid #393e44;
   border-radius: clamp(12px, 1.3vw, 21px);
-  overflow: hidden;
-  box-shadow: 0 30px 65px -10px #000b, 0 0 0 5px #ffffff06;
-  background: var(--surface);
+  text-align: left;
+  background: #15181c;
+  box-shadow: 0 24px 65px -22px #000;
 }
-.preview img { width: 100%; height: auto; animation: appear .38s ease-out }
+.preview noscript img { width: 100%; height: auto; animation: appear .38s ease-out }
 @keyframes appear { from { opacity: .4 } }
 .choices { justify-content: center; margin: 28px auto 14px; gap: 6px; position: relative }
 .choices button { gap: 9px; padding: 10px 18px; border-radius: 40px; font-weight: 500; color: var(--muted) }
 .choices button:hover { color: white; background: #ffffff0a }
-.choices button[aria-pressed="true"] { background: #e9c58e13; color: var(--gold) }
+.choices button[aria-pressed="true"] { background: #ffffff10; color: var(--text) }
 .choices img { width: 18px; opacity: .75 }
-.choices button[aria-pressed="true"] img, .columns img {
-  opacity: 1;
-  filter: brightness(0) saturate(100%) invert(83%) sepia(19%) saturate(766%) hue-rotate(355deg) brightness(98%);
-}
+.choices button[aria-pressed="true"] img, .columns img { opacity: 1; filter: invert(88%) }
 .captions { min-height: 5em; max-width: 31em; margin: 0 auto; font-size: 1.075rem; text-wrap: pretty }
 .captions p { animation: appear .3s }
 
@@ -191,7 +162,6 @@ video { width: 100%; aspect-ratio: 16/9; border-radius: 12px; background: black 
   .wrap { width: 90% }
   .columns { gap: 4% }
   .faq { grid-template-columns: 36% 1fr }
-  .showcase::before { transform: translate(-50%, -60%) }
 }
 @media (max-width: 760px) {
   header { padding-block: 22px }
@@ -203,7 +173,6 @@ video { width: 100%; aspect-ratio: 16/9; border-radius: 12px; background: black 
   h1 { font-size: 8vw }
   .hero > p, .closing p { width: 88%; margin-inline: auto }
   .showcase { width: 88%; margin-top: 13vw }
-  .showcase::before { transform: translate(-50%, -59%) }
   .columns, .faq { grid-template-columns: 1fr; gap: 36px }
   .benefits, .faq { max-width: 540px }
   .benefits { text-align: left; padding-top: 58px }
@@ -221,8 +190,7 @@ video { width: 100%; aspect-ratio: 16/9; border-radius: 12px; background: black 
   .actions { flex-direction: column; margin-top: 25px; gap: 6px }
   .button { min-height: 49px; font-size: .96rem }
   .watch { border-color: transparent; background: transparent }
-  .showcase { width: 92%; margin-top: 17vw }
-  .showcase::before { transform: translate(-50%, -85%) }
+  .showcase { width: 92%; margin-top: 32px }
   .captions { width: 94% }
   .choices { gap: 0; margin-top: 20px }
   .choices button { font-size: .91rem; padding: 11px 3vw; gap: 6px }
@@ -233,4 +201,115 @@ video { width: 100%; aspect-ratio: 16/9; border-radius: 12px; background: black 
 @media (prefers-reduced-motion: reduce) {
   :root { scroll-behavior: auto }
   *, *::after { animation: none !important; transition: none !important }
+}
+
+.brand { display: inline-flex; align-items: center }
+.brand img { width: 1em; height: 1em; margin-right: .28em }
+.benefits em, .faq em { color: inherit }
+.home h1 em { color: #e2e0da }
+#reader { position: relative }
+.filebar, .card-head, #toolbar, #strip, #prompt > div { display: flex; align-items: center }
+.filebar {
+  gap: 9px;
+  padding: 15px 24px;
+  color: #d6d9de;
+  font-size: .92rem;
+  border-bottom: 1px solid var(--edge);
+}
+.filebar strong { font-weight: 550; color: var(--text) }
+#hint { margin-left: auto; color: var(--muted); font-size: .87rem }
+.page { padding: clamp(28px,3vw,40px) 8% clamp(38px,4vw,54px) }
+.page article { animation: appear .38s ease-out }
+.page h3 { font: 500 clamp(1.9rem,3vw,2.6rem)/1.15 Georgia,serif; margin: 0 0 54px }
+.page p { font: 400 clamp(1.18rem,2vw,1.6rem)/1.7 Georgia,serif; color: #cdcfd2; letter-spacing: normal }
+.page .word {
+  cursor: pointer;
+  user-select: text;
+  -webkit-user-select: text;
+  text-decoration: underline dotted #97aab9 1px;
+  text-underline-offset: .2em;
+}
+.page .word:hover { color: white; text-decoration-style: solid }
+.page .sentence { cursor: text }
+.page ::highlight(sample) { color: white; background: #465b67 }
+.page .selected { color: white; background: #465b67; text-decoration: none }
+#strip, #answer {
+  position: absolute;
+  z-index: 2;
+  background: var(--surface);
+  border: 1px solid #484f58;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px #0008;
+  font: 15px/1.45 "Segoe UI",sans-serif;
+  animation: reveal .15s ease-out;
+}
+@keyframes reveal { from { opacity: 0; transform: translateY(4px) } }
+#strip { padding: 2px; font-size: 14px }
+#strip button { padding: 6px 13px; border-radius: 5px }
+#strip button + button { border-left: 1px solid #444b53 }
+#strip button:hover, #answer button:hover { background: #30373f }
+#answer { width: min(360px, 98%); padding: 12px; overflow: auto; max-height: 75dvh }
+.card-head { justify-content: space-between; margin-bottom: 8px; gap: 10px }
+#term { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600 }
+#answer button { padding: 5px 8px; font-size: 14px; border-radius: 4px }
+#answer #dismiss { font-size: 21px; padding: 0 6px; line-height: 1.2 }
+#answer button:focus-visible { outline-offset: 1px }
+#toolbar { margin-top: 12px; border-top: 1px solid var(--edge); padding-top: 6px }
+#copy img { filter: none }
+#source { margin: 0 0 0 auto; color: #ddb577 }
+#prompt input { width: 100%; min-width: 0; background: #101215; border: 1px solid #7f8992; border-radius: 5px; color: white; padding: 8px; font: inherit; font-size: 16px }
+#answer #expand { color: #d3dce4; margin: 5px 0 6px; padding-inline: 0; text-decoration: underline; text-underline-offset: 3px }
+#guidance { margin: 10px 0 4px; font-size: .87rem }
+#suggestions { flex-wrap: wrap; gap: 5px }
+#suggestions button { text-align: left; background: #242a31 }
+@media (max-width: 600px) {
+  .filebar { padding: 12px 6%; flex-wrap: wrap; gap: 5px }
+  #hint { width: 100%; font-size: .8rem }
+  .page { padding: 26px 6% 42px }
+  .page p { line-height: 1.65 }
+  #strip button { min-height: 40px }
+  .home .brand { font-size: 1.52rem }
+  .home header nav { gap: 14px }
+}
+
+/* The beam pivots at the lantern in the 1440 × 520 shoreline drawing. */
+.coast {
+  position: absolute;
+  width: 100vw;
+  aspect-ratio: 1440 / 520;
+  top: 12px;
+  left: 50%;
+  transform: translate(-50%, -46%);
+  background: url("media/tide.svg") center / 100% 100% no-repeat;
+  pointer-events: none;
+  z-index: -1;
+}
+.beacon {
+  position: absolute;
+  right: 8.54%;
+  top: 27.115%;
+  width: 36%;
+  height: 24%;
+  margin-top: -4.33%;
+  background: linear-gradient(90deg, transparent, #f9dfac0e 62%, #ffe4b44d);
+  clip-path: polygon(0 0, 100% 49%, 100% 51%, 0 100%);
+  transform-origin: right center;
+  transform: rotate(8deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: scroll()) {
+    .beacon {
+      animation: sweep linear both;
+      animation-timeline: scroll(root);
+      animation-range: 0 65vh;
+    }
+    @keyframes sweep { to { transform: rotate(-9deg) } }
+  }
+}
+@media (max-width: 1080px) {
+  .showcase { margin-top: clamp(68px, 9vw, 94px) }
+  .coast { top: -18px }
+}
+@media (max-width: 600px) {
+  .coast { top: -15px; transform: translate(-50%, -46%) scaleY(1.22) }
 }
