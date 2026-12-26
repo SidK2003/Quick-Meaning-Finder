@@ -6,6 +6,8 @@ and the dictionary usable without a model, network connection or GPU.
 
 ## Working in this repository
 
+- Read [design.md](design.md) before designing or changing the website, Windows UI
+  or brand assets. Keep the guide in sync when shared visual conventions change.
 - Check `git status --short` before editing. Preserve unrelated changes, including
   local previews. Use `README.md` for user workflows and `CHANGELOG.md` for release history.
 - Target Python 3.10+ with Tkinter. Prefer the standard library and the existing
