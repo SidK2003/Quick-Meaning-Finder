@@ -157,7 +157,7 @@ details a { color: var(--gold); text-decoration: underline; text-underline-offse
 small { display: block; margin-top: 14px; color: var(--muted); letter-spacing: .02em }
 footer { border-top: 1px solid var(--edge); padding-block: 36px }
 footer .brand { font-size: 1.65rem }
-footer nav { color: var(--muted) }
+footer nav { color: var(--muted); flex-wrap: wrap; justify-content: center }
 
 html:has(dialog[open]) { overflow: hidden }
 dialog { width: min(94vw, 144vh, 1440px); padding: 0; border: none; background: none; overflow: visible }

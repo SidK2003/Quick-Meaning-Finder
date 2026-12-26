@@ -1,0 +1,38 @@
+.policy {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) minmax(0, 43rem);
+  column-gap: 6%;
+  max-width: 1020px;
+  margin-block: clamp(2.5rem, 6vw, 5rem) 6rem;
+  overflow-wrap: anywhere;
+}
+.intro { grid-column: 1 / -1; padding-bottom: 2.6rem; border-bottom: 1px solid var(--edge) }
+.intro p { max-width: 38em; margin-top: 1.3rem; font-size: clamp(1.13rem, 2vw, 1.35rem); color: var(--text) }
+.intro .date { font-size: .95rem; color: var(--muted) }
+.policy nav {
+  position: sticky;
+  top: 2rem;
+  align-self: start;
+  margin-top: 2.5rem;
+  display: grid;
+  gap: .85rem;
+  justify-items: start;
+  font-size: 1rem;
+}
+.reading section { padding-top: 2.5rem; scroll-margin-top: .5rem }
+.reading section + section { margin-top: 2.5rem; border-top: 1px solid var(--edge) }
+.reading h2 { font-size: clamp(2rem, 3.6vw, 2.75rem) }
+.reading h3 { margin: 1.7rem 0 0; font-size: 1.3rem; font-weight: 580 }
+.reading p, .reading li { font-size: 1.08rem; line-height: 1.7; margin-top: 1rem; color: #c4c8cd }
+.reading ul { padding-left: 1.25rem; margin-bottom: 0 }
+.reading strong { color: var(--text); font-weight: 600 }
+.reading code { font-size: .9em }
+.reading a, .reading li::marker { color: var(--gold) }
+.reading a { text-decoration: underline; text-underline-offset: .2em }
+.reading a:hover { color: var(--text) }
+@media (max-width: 760px) {
+  .policy { display: block; max-width: 40rem }
+  .policy nav { position: static; display: flex; flex-wrap: wrap; gap: .8rem 1.2rem; margin-top: 1.6rem }
+  .policy nav a { text-decoration: underline; text-underline-offset: .25em }
+  .intro { padding-bottom: 1.6rem }
+}

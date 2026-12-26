@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#070809">
+  <meta name="description" content="How TxtSense for Windows handles selected text, local AI, saved answers, downloads and privacy controls in the EXE and MSIX editions.">
+  <title>Privacy policy — TxtSense</title>
+  <link rel="icon" href="media/icon.png">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="privacy.css">
+</head>
+<body id="top">
+  <header class="wrap">
+    <a class="brand" href="index.html" aria-label="TxtSense home">Txt<em>Sense</em></a>
+    <nav aria-label="Main"><a href="index.html">Home</a><a href="#contact">Contact</a></nav>
+  </header>
+  <main class="wrap policy">
+    <div class="intro">
+      <h1>Privacy <em>policy</em></h1>
+      <p>TxtSense looks up text on your PC. With the default settings, your selections, questions and answers stay on your device. You don’t need a TxtSense account.</p>
+      <p class="date">Windows EXE and MSIX preview · Updated <time datetime="2026-12-26">26 December 2026</time></p>
+    </div>
+    <nav aria-label="On this page">
+      <a href="#selection">Text and clipboard</a>
+      <a href="#storage">What gets saved</a>
+      <a href="#editions">EXE and MSIX</a>
+      <a href="#connections">Online connections</a>
+      <a href="#contact">Reports and contact</a>
+    </nav>
+    <div class="reading">
+      <section id="selection">
+        <h2>Text and clipboard</h2>
+        <p>While running in the tray, TxtSense detects selection gestures and shortcut keys. It checks the active window, app and focused control to decide when to offer help and to avoid password fields. With floating buttons, it reads the selection when you choose <strong>Explain</strong> or <strong>Ask</strong>. A lookup shortcut reads it directly. With <strong>Instant Explain</strong>, selecting text can start a lookup automatically.</p>
+        <p>The offline dictionary uses the selected text. If you enable local AI, a model running on your computer can also use your question, language choice and the conversation on that card to generate an answer. TxtSense has no built-in advertising or usage analytics.</p>
+        <p>TxtSense first tries Windows accessibility tools. If needed, it temporarily backs up supported clipboard content in memory, sends Ctrl+C and tries to restore the previous item. Restoration can fail. The old item may be lost or the selection may remain on the clipboard. Clipboard history, sync or another clipboard app may retain copies independently.</p>
+        <p><strong>For sensitive documents,</strong> switch to <strong>Use Keyboard Shortcuts Only</strong> in the tray or choose <strong>Exit</strong> to stop detection. Avoid looking up passwords, financial details, medical information or other confidential text.</p>
+      </section>
+      <section id="storage">
+        <h2>What gets saved</h2>
+        <p><strong>AI cache.</strong> TxtSense automatically keeps completed AI explanations for repeat lookups. It matches the selection, model and prompt, including language. Ask and follow-up conversations bypass this cache. Disabling AI leaves existing entries available. Choose <strong>Clear Cache</strong> in the tray to remove cached answers without deleting your saves.</p>
+        <p><strong>Saved Terms.</strong> Choose <strong>Save</strong> to keep the selection, answer, source and save time. A saved conversation can include your question and completed follow-ups. Open <strong>Saved Words &amp; Explanations</strong> from the tray to search, read or copy entries. Expand an entry and choose <strong>Remove</strong> to delete it. Saves and cache entries have no automatic expiry.</p>
+        <p><strong>Settings and diagnostics.</strong> TxtSense stores preferences such as language, shortcuts, processing device and model file paths. It checks graphics hardware to offer compatible options. Local logs may contain paths, engine details and errors. Logs can remain until overwritten or deleted. Review them before sharing. TxtSense does not automatically send them to the developer.</p>
+      </section>
+      <section id="editions">
+        <h2>EXE and MSIX</h2>
+        <h3>Direct download (EXE)</h3>
+        <p>Settings, saved terms, logs and the cache are in the <code>data</code> folder inside your installation. SQLite files can contain readable selections, explanations and model names. This edition relies on your Windows file permissions. Anyone with access to those files can read them. Keep the folder private and use device encryption where available.</p>
+        <p>The default AI connection stays on this PC. Changing the advanced host setting can send text to the server you specify. Only use a trusted local configuration.</p>
+        <p>Uninstalling clears the cache and keeps Saved Terms. You can choose whether to retain settings and downloaded models. To remove remaining saves after uninstalling, delete <code>saved_terms.db</code> and any files beginning with <code>saved_terms.db-</code> in that installation’s data folder. Review retained files before deleting them.</p>
+        <h3>Microsoft Store package (MSIX preview)</h3>
+        <p>Windows keeps this edition’s files in its own LocalState folder. Windows Data Protection (DPAPI) protects saved text, answers, sources and cached explanations for your Windows account. The cache uses keyed identifiers for matching. Record counts, timestamps, preferences, model paths and logs can still be readable. Software running under your Windows account may access protected data.</p>
+        <p>Normal updates under the same package identity preserve your data. Resetting or uninstalling the package removes its saves, cache, preferences and managed downloads. Copy important entries first. Neither edition deletes existing GGUF models you selected outside its managed folders.</p>
+      </section>
+      <section id="connections">
+        <h2>Online connections</h2>
+        <p>After setup, lookups work offline. The following activities use separate services. These requests can reveal your IP address, request time, software details and the page or file requested. TxtSense does not include your lookup text in download or update requests.</p>
+        <ul>
+          <li><strong>Model downloads</strong> use <a href="https://huggingface.co/privacy">Hugging Face</a> and its delivery providers. Choose an existing GGUF file to skip this download.</li>
+          <li><strong>Optional CUDA support</strong> comes from llama.cpp releases on <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub</a>. CPU and Vulkan work without this download. The EXE also uses GitHub when you check for updates.</li>
+          <li><strong>Store installation and updates</strong> are handled by <a href="https://privacy.microsoft.com/en-us/privacystatement">Microsoft</a> under your Windows and Store settings.</li>
+          <li><strong>This website</strong> uses <a href="https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages">GitHub Pages</a>, which logs visitor IP addresses for security. The site has no added analytics or advertising trackers.</li>
+        </ul>
+      </section>
+      <section id="contact">
+        <h2>Reports and contact</h2>
+        <p>For privacy questions, requests about information you’ve sent, or an AI response report, email the TxtSense developer at <a href="mailto:siddharthkhodke@gmail.com">siddharthkhodke@gmail.com</a>.</p>
+        <p>In the MSIX preview, <strong>Report AI response by email</strong> opens a draft with the address and subject only. You decide what to include and whether to send it. Remove private details first. You can discard the draft at any time before sending.</p>
+        <p>If you send email, your mail provider and Gmail process the message. The developer receives your address, message and any attachments to respond or investigate. Email can remain in the support mailbox. You can request access, correction or deletion by email. The developer cannot retrieve or erase files stored only on your computer.</p>
+        <p>We’ll update this page and its date when these practices change.</p>
+      </section>
+    </div>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="index.html">Txt<em>Sense</em></a>
+    <nav aria-label="Project"><a href="index.html">Home</a><a href="#top">Back to top ↑</a></nav>
+  </footer>
+</body>
+</html>
