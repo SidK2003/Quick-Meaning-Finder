@@ -24,6 +24,7 @@ from typing import Callable
 
 from PIL import Image, ImageDraw, ImageTk
 
+from .app_icon import set_window_icon
 from .config import PROJECT_ROOT
 from .markdown import plain_text, spans
 from .capture import SelectionRequest
@@ -467,6 +468,7 @@ class MeaningPopupManager:
         # Hidden root keeps tkinter alive in the background without a taskbar window
         self.root = tk.Tk()
         self.root.withdraw()
+        set_window_icon(self.root)
         root_hwnd = self.root.winfo_id()
         self.clipboard_hwnd = _user32.GetAncestor(root_hwnd, GA_ROOT) or root_hwnd
 

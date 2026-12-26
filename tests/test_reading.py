@@ -586,6 +586,22 @@ def exercise_cards():
 
 
 class ReadingTests(unittest.TestCase):
+    def test_shared_window_icon(self):
+        from unittest.mock import Mock
+        from src import app_icon
+
+        artwork = app_icon.load_app_icon()
+        self.assertEqual(artwork.size, (256, 256))
+        self.assertEqual(artwork.getpixel((152, 92))[3], 0)  # Clear lens
+        self.assertIsNotNone(artwork.getbbox())
+        with patch.object(app_icon.ImageTk, "PhotoImage", side_effect=lambda image, master: image):
+            for kind, default in ((app_icon.tk.Tk, True), (app_icon.tk.Toplevel, False)):
+                window = Mock(spec=kind)
+                app_icon.set_window_icon(window)
+                inherited, *icons = window.iconphoto.call_args.args
+                self.assertIs(inherited, default)
+                self.assertEqual([icon.width for icon in icons], [16, 24, 32, 48, 64])
+
     def test_prompt_routing(self):
         from src.llm_client import selection_instructions, TERM, SENTENCE, PASSAGE, explanation_parts
         from src.languages import LANGUAGES

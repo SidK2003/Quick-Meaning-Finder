@@ -19,7 +19,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Could not prepare the offline CPU and Vulkan engines." }
     $Engines = & $Python -c 'from scripts.prepare_engines import BUNDLE; print(BUNDLE)'
 
-    $IconArtwork = Join-Path $PWD 'assets/app_icon1.png'
+    $IconArtwork = Join-Path $PWD 'assets/new symbol.png'
     $Icon = Join-Path $env:PYINSTALLER_CONFIG_DIR 'TxtSense.ico'
     & $Python -c 'import sys; from src.app_icon import load_app_icon; load_app_icon().save(sys.argv[1])' $Icon
     if ($LASTEXITCODE -ne 0) { throw "Could not create the application icon." }
